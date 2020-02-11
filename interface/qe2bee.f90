@@ -286,8 +286,8 @@ PROGRAM qe2bee
   ascii = .false.
   single_file = .false.
   raw = .false.
-  emin = -1000.
-  emax = 1000.
+  emin = -10000000.
+  emax = 10000000.
   !
   !    Reading input file
   !
