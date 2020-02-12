@@ -1,0 +1,20 @@
+MODULE MP
+  ! Everything about MPI should be here
+
+  USE KINDS, ONLY: DP
+
+  IMPLICIT NONE
+  SAVE
+
+  INTERFACE INITIATE_MPI
+    MODULE PROCEDURE INITIATE_MPI 
+  END INTERFACE
+
+  CONTAINS
+
+    SUBROUTINE INITIATE_MPI(  )
+    ! Everything for initiating MPI
+
+    END SUBROUTINE
+
+END MODULE
