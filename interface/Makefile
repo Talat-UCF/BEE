@@ -20,5 +20,7 @@ qe2bee.x : qe2bee.o $(PPLIBS) $(PWOBJS) $(MODULES) $(LIBOBJS)
 	$(LD) $(LDFLAGS) -o $@ \
 		qe2bee.o $(PPLIBS) $(PWOBJS) $(MODULES) $(LIBOBJS) $(QELIBS) 
 
+clean:
+	rm -f *.x *.o *.mod; touch *.*
 
 #include make.depend
