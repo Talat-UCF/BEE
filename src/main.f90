@@ -14,7 +14,7 @@ PROGRAM bee
 
   INTEGER                  :: ISPIN, NKPTS, NBANDS, NG
   INTEGER,     ALLOCATABLE :: GGRID(:,:)
-  REAL(DP),    ALLOCATABLE :: KPTS(:,:), EBANDS(:,:), OCC(:,:), A(:,:), B(:,:)
+  REAL(DP),    ALLOCATABLE :: KPTS(:,:), EBANDS(:,:), OCC(:,:), A(:,:), B(:,:), EIGENS(:)
   COMPLEX(DP), ALLOCATABLE :: CG(:,:,:), F_KQ(:,:)
   
   INTEGER                  :: NX, NY, NZ, NV, NC
@@ -50,5 +50,9 @@ PROGRAM bee
   ALLOCATE( F_KQ  ( NKPTS, NKPTS ) )
   ! Here we calculate F_KQ for one functional, which is determined by input
   CALL CAL_INTERACTION( GGRID, CG, N, NP, NPP, FUNC, NV, NC, F_KQ )  !Figure correct arg later
+  !
+  ALLOCATE( EIGENS( NBANDS + 10 ) )
+  CALL CAL_BINDINGENERGY( F_KQ, EIGENS  )
+
 ! 
 END PROGRAM
