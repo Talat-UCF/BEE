@@ -1,7 +1,7 @@
 MODULE INFO
   ! Everything about information of the code, greeting... 
 
-  USE KINDS, ONLY: DP_R, DP_I
+  USE KINDS, ONLY: DP
 
   IMPLICIT NONE
   SAVE

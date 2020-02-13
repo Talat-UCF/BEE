@@ -1,6 +1,6 @@
 PROGRAM bee
 ! Here we list all used module
-  USE KINDS,        ONLY: DP_R, DP_I
+  USE KINDS,        ONLY: DP
   USE MPI
   USE MP,           ONLY: MP_INIT, MP_FINALIZE, IONODE, RANK
   USE INFO,         ONLY: BEE_INFO
@@ -13,25 +13,24 @@ PROGRAM bee
   IMPLICIT NONE
   SAVE
 
-  INTEGER(DP_I)                  	:: ISPIN, NKPTS, NBANDS, NG
-  INTEGER(DP_I),     ALLOCATABLE 	:: GGRID(:,:,:), NGK(:)
-  REAL(DP_R),    ALLOCATABLE 		:: KPTS(:,:), EBANDS(:,:), OCC(:,:), A(:,:), B(:,:), EIGENS(:)
-  COMPLEX(DP_R), ALLOCATABLE 		:: CG(:,:,:), F_KQ(:,:)
+  INTEGER                  	:: ISPIN, NKPTS, NBANDS, NG
+  INTEGER,     ALLOCATABLE 	:: GGRID(:,:,:), NGK(:)
+  REAL(DP),    ALLOCATABLE 	:: KPTS(:,:), EBANDS(:,:), OCC(:,:), A(:,:), B(:,:), EIGENS(:)
+  COMPLEX(DP), ALLOCATABLE 	:: CG(:,:,:), F_KQ(:,:)
   
-  INTEGER                  			:: NX, NY, NZ, NV, NC
-  CHARACTER(len=20)        			:: FUNC
+  INTEGER                  	:: NX, NY, NZ, NV, NC
+  CHARACTER(len=20)        	:: FUNC
 
-  COMPLEX(DP_R), ALLOCATABLE 		:: N(:,:,:), NP(:,:,:), NPP(:,:,:)
+  COMPLEX(DP), ALLOCATABLE 	:: N(:,:,:), NP(:,:,:), NPP(:,:,:)
 
-  CHARACTER(len=250)       			:: WFC_PATH 
+  CHARACTER(len=250)       	:: WFC_PATH 
 
   !local
-  INTEGER(DP_I)                  	:: IK, IB, IG
+  INTEGER                  	:: IK, IB, IG
  
-  INTEGER                  			:: IERR 
+  INTEGER                  	:: IERR 
 
   NAMELIST / inputbee / NX, NY, NZ, FUNC, NV, NC, WFC_PATH
-
 
 
   CALL MP_INIT( )
@@ -51,7 +50,8 @@ PROGRAM bee
   CALL MPI_BCAST( NY, 1, MPI_INTEGER, 0, MPI_COMM_WORLD, IERR ) 
   CALL MPI_BCAST( NZ, 1, MPI_INTEGER, 0, MPI_COMM_WORLD, IERR ) 
   CALL MPI_BCAST( NV, 1, MPI_INTEGER, 0, MPI_COMM_WORLD, IERR ) 
-  CALL MPI_BCAST( NC, 1, MPI_INTEGER, 0, MPI_COMM_WORLD, IERR ) 
+  CALL MPI_BCAST( NC, 1, MPI_INTEGER, 0, MPI_COMM_WORLD, IERR )
+  CALL MPI_BCAST( NKPTS, 1, MPI_INTEGER, 0, MPI_COMM_WORLD, IERR )   
   CALL MPI_BCAST( WFC_PATH, 250, MPI_CHARACTER, 0, MPI_COMM_WORLD, IERR ) 
   !
 

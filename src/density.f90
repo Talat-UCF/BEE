@@ -1,6 +1,6 @@
 MODULE DENSITY 
 
-  USE KINDS, ONLY: DP_R, DP_I
+  USE KINDS, ONLY: DP
 
   IMPLICIT NONE
   SAVE
@@ -14,13 +14,13 @@ MODULE DENSITY
 
     SUBROUTINE CAL_DENSITIES( ISPIN, NKPTS, KPTS, NBANDS, EBANDS, OCC, A, B, NG, GGRID, CG, NX, NY, NZ, N, NP, NPP )
       ! Calculate charge density N, its prime and double prime NP NPP
-      INTEGER(DP_I), INTENT(IN)		:: ISPIN, NKPTS, NBANDS, NG
-      INTEGER(DP_I), INTENT(IN)		:: GGRID(:,:,:)
-      REAL(DP_R), INTENT(IN)		:: KPTS(:,:), EBANDS(:,:), OCC(:,:), A(:,:), B(:,:)
-      COMPLEX(DP_R), INTENT(IN)		:: CG(:,:,:)
+      INTEGER, INTENT(IN)		:: ISPIN, NKPTS, NBANDS, NG
+      INTEGER, INTENT(IN)		:: GGRID(:,:,:)
+      REAL(DP), INTENT(IN)		:: KPTS(:,:), EBANDS(:,:), OCC(:,:), A(:,:), B(:,:)
+      COMPLEX(DP), INTENT(IN)	:: CG(:,:,:)
 
-      INTEGER(DP_I), INTENT(IN)		:: NX, NY, NZ
-      COMPLEX(DP_R), INTENT(OUT)	:: N(:,:,:), NP(:,:,:), NPP(:,:,:)
+      INTEGER, INTENT(IN)		:: NX, NY, NZ
+      COMPLEX(DP), INTENT(OUT)	:: N(:,:,:), NP(:,:,:), NPP(:,:,:)
 
     END SUBROUTINE
 

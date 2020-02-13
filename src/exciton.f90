@@ -1,6 +1,6 @@
 MODULE EXCITON 
 
-  USE KINDS, ONLY: DP_R, DP_I
+  USE KINDS, ONLY: DP
 
   IMPLICIT NONE
   SAVE
@@ -15,8 +15,8 @@ MODULE EXCITON
     SUBROUTINE CAL_BINDINGENERGY( F_KQ, EIGENS )
       ! Calculate interaction
 
-      COMPLEX(DP_R), INTENT(IN)        :: F_KQ(:,:)
-      REAL(DP_I), INTENT(OUT)          :: EIGENS(:)
+      COMPLEX(DP), INTENT(IN)        :: F_KQ(:,:)
+      REAL(DP), INTENT(OUT)          :: EIGENS(:)
 
       ! Use IF to calculate each FUNC.
  
