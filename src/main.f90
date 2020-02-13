@@ -1,10 +1,11 @@
 PROGRAM bee
 ! Here we list all used module
   USE KINDS,        ONLY: DP
-  USE MP,           ONLY: INITIATE_MPI
+  USE MPI
+  USE MP,           ONLY: MP_INIT, MP_FINALIZE, IONODE, RANK
   USE INFO,         ONLY: BEE_INFO
-  USE INPUT,        ONLY: READ_INPUT
-  USE IO,           ONLY: READ_INFO, READ_WFC
+  USE INPUT,        ONLY: LOAD_DEFAULT
+  USE IO,           ONLY: READ_INFO, READ_WFC, STDIN, STDOUT
   USE DENSITY,      ONLY: CAL_DENSITIES 
   USE INTERACTION,  ONLY: CAL_INTERACTION
   USE EXCITON,      ONLY: CAL_BINDINGENERGY
@@ -26,20 +27,39 @@ PROGRAM bee
 
   !local
   INTEGER                  :: IK, IB, IG
-  
+ 
+  INTEGER                  :: IERR 
+
+  NAMELIST / inputbee / NX, NY, NZ, FUNC, NV, NC, WFC_PATH
+
+
+
+  CALL MP_INIT( )
+
   CALL BEE_INFO( )
 
-  CALL INITIATE_MPI( )
-
-  CALL READ_INPUT( NX, NY, NZ, NV, NC, FUNC )
-  !WFC_PATH='/home/duy/data2/Code/bee/MoS2/tmp/pwscf.qe2bee_single'
-  WFC_PATH='/home/duy/data2/Code/bee/MoS2/tmp/pwscf.qe2bee_sep'
+  ! Input
+  CALL LOAD_DEFAULT( NX, NY, NZ, NV, NC, FUNC, WFC_PATH )
+  IF (IONODE) THEN
+    CALL INPUT_FROM_FILE( )
+    READ(STDIN,inputbee)
+  ENDIF
   
+  !WRITE( *,*) RANK, NX, NY, NZ, NV, NC, FUNC, WFC_PATH  
+  ! Send NX, NY, NZ, NV, NC, FUNC, WFC_PATH to als nodes
+  CALL MPI_BCAST( NX, 1, MPI_INTEGER, 0, MPI_COMM_WORLD, IERR ) 
+  CALL MPI_BCAST( NY, 1, MPI_INTEGER, 0, MPI_COMM_WORLD, IERR ) 
+  CALL MPI_BCAST( NZ, 1, MPI_INTEGER, 0, MPI_COMM_WORLD, IERR ) 
+  CALL MPI_BCAST( NV, 1, MPI_INTEGER, 0, MPI_COMM_WORLD, IERR ) 
+  CALL MPI_BCAST( NC, 1, MPI_INTEGER, 0, MPI_COMM_WORLD, IERR ) 
+  CALL MPI_BCAST( WFC_PATH, 250, MPI_CHARACTER, 0, MPI_COMM_WORLD, IERR ) 
+  !
+
   ALLOCATE( A(3,3) )
   ALLOCATE( B(3,3) )
 
   CALL READ_INFO( WFC_PATH, ISPIN, NKPTS, NBANDS, A, B, NG )
-
+  !
   ALLOCATE( KPTS  ( 4, NKPTS          ) )
   ALLOCATE( EBANDS( NKPTS, NBANDS     ) )
   ALLOCATE( OCC   ( NKPTS, NBANDS     ) )
@@ -47,14 +67,15 @@ PROGRAM bee
   ALLOCATE( GGRID ( NKPTS,      3, NG ) )
   ALLOCATE( CG    ( NKPTS, NBANDS, NG ) )
   CG = CMPLX(0.,0.)
+
   CALL READ_WFC( WFC_PATH, ISPIN, NKPTS, NBANDS, NG, KPTS, EBANDS, OCC, A, B, GGRID, CG, NGK )
- 
-  !IK = 5
-  !IB = 3
-  !DO IG = 1, NG !K(IK)
-  !  WRITE(*,*)CG(IK, IB, IG )
-  !  !WRITE(*,"(3I5)")GGRID(IK, 1, IG) , GGRID(IK, 2, IG), GGRID(IK, 3, IG)
-  !ENDDO
+  
+  IK = 5
+  IB = 3
+  DO IG = 1, 3 !NG !K(IK)
+    WRITE(*,*) RANK, CG(IK, IB, IG )
+    !WRITE(*,"(3I5)")GGRID(IK, 1, IG) , GGRID(IK, 2, IG), GGRID(IK, 3, IG)
+  ENDDO
 
   ALLOCATE( N( NX, NY, NZ ) )
   ALLOCATE( NP( NX, NY, NZ ) )
@@ -67,6 +88,8 @@ PROGRAM bee
   !
   ALLOCATE( EIGENS( NBANDS + 10 ) )
   CALL CAL_BINDINGENERGY( F_KQ, EIGENS  )
+
+  CALL MP_FINALIZE( )
 
 ! 
 END PROGRAM
