@@ -15,7 +15,7 @@ MODULE INTERACTION
     SUBROUTINE CAL_INTERACTION( GGRID, CG, N, NP, NPP, FUNC, NV, NC, F_KQ )
 
       ! Calculate interaction
-      INTEGER, INTENT(IN)            :: GGRID(:,:)
+      INTEGER, INTENT(IN)            :: GGRID(:,:,:)
       COMPLEX(DP), INTENT(IN)        :: CG(:,:,:)
 
       INTEGER, INTENT(IN)            :: NV, NC

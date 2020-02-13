@@ -13,7 +13,7 @@ PROGRAM bee
   SAVE
 
   INTEGER                  :: ISPIN, NKPTS, NBANDS, NG
-  INTEGER,     ALLOCATABLE :: GGRID(:,:)
+  INTEGER,     ALLOCATABLE :: GGRID(:,:,:), NGK(:)
   REAL(DP),    ALLOCATABLE :: KPTS(:,:), EBANDS(:,:), OCC(:,:), A(:,:), B(:,:), EIGENS(:)
   COMPLEX(DP), ALLOCATABLE :: CG(:,:,:), F_KQ(:,:)
   
@@ -22,25 +22,39 @@ PROGRAM bee
 
   COMPLEX(DP), ALLOCATABLE :: N(:,:,:), NP(:,:,:), NPP(:,:,:)
 
+  CHARACTER(len=250)       :: WFC_PATH 
+
+  !local
+  INTEGER                  :: IK, IB, IG
   
   CALL BEE_INFO( )
 
   CALL INITIATE_MPI( )
 
   CALL READ_INPUT( NX, NY, NZ, NV, NC, FUNC )
+  !WFC_PATH='/home/duy/data2/Code/bee/MoS2/tmp/pwscf.qe2bee_single'
+  WFC_PATH='/home/duy/data2/Code/bee/MoS2/tmp/pwscf.qe2bee_sep'
   
   ALLOCATE( A(3,3) )
   ALLOCATE( B(3,3) )
 
-  CALL READ_INFO( ISPIN, NKPTS, KPTS, NBANDS, A, B, NG )
+  CALL READ_INFO( WFC_PATH, ISPIN, NKPTS, NBANDS, A, B, NG )
 
-  ALLOCATE( KPTS  ( NKPTS, 4          ) )
+  ALLOCATE( KPTS  ( 4, NKPTS          ) )
   ALLOCATE( EBANDS( NKPTS, NBANDS     ) )
   ALLOCATE( OCC   ( NKPTS, NBANDS     ) )
-  ALLOCATE( GGRID ( NG, 3             ) )
+  ALLOCATE( NGK   ( NKPTS             ) )
+  ALLOCATE( GGRID ( NKPTS,      3, NG ) )
   ALLOCATE( CG    ( NKPTS, NBANDS, NG ) )
-
-  CALL READ_WFC( ISPIN, NKPTS, KPTS, NBANDS, EBANDS, OCC, A, B, NG, GGRID, CG )
+  CG = CMPLX(0.,0.)
+  CALL READ_WFC( WFC_PATH, ISPIN, NKPTS, NBANDS, NG, KPTS, EBANDS, OCC, A, B, GGRID, CG, NGK )
+ 
+  !IK = 5
+  !IB = 3
+  !DO IG = 1, NG !K(IK)
+  !  WRITE(*,*)CG(IK, IB, IG )
+  !  !WRITE(*,"(3I5)")GGRID(IK, 1, IG) , GGRID(IK, 2, IG), GGRID(IK, 3, IG)
+  !ENDDO
 
   ALLOCATE( N( NX, NY, NZ ) )
   ALLOCATE( NP( NX, NY, NZ ) )
