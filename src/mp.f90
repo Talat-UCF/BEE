@@ -1,9 +1,9 @@
 MODULE MP
   ! Everything about MPI should be here
   ! Try to use the same name for subroutine, but with MP prefix.
-  ! In each sub routine, message can be written out in case of error
+  ! In each subroutine, message can be written out in case of error
 
-  USE KINDS, ONLY: DP
+  USE KINDS, ONLY: DP_R, DP_I
   USE MPI  
 
   IMPLICIT NONE
@@ -11,7 +11,7 @@ MODULE MP
 
   PUBLIC :: RANK, NPROC, IONODE
 
-  INTEGER :: RANK, NPROC, IERR, TAG, NAMELEN
+  INTEGER :: RANK, NPROC, IERR, NAMELEN
   CHARACTER(LEN=MPI_MAX_PROCESSOR_NAME) :: NODENAME
   LOGICAL :: IONODE
 
@@ -22,7 +22,7 @@ MODULE MP
 
   CONTAINS
 
-    SUBROUTINE MP_INIT(  )
+    SUBROUTINE MP_INIT( )
     ! Everything for initiating MPI
       CALL MPI_INIT( IERR )
       CALL MPI_COMM_SIZE( MPI_COMM_WORLD, NPROC, IERR )
@@ -34,7 +34,7 @@ MODULE MP
     END SUBROUTINE
 
     SUBROUTINE MP_FINALIZE( )
-      CALL MPI_FINALIZE(IERR)
+      CALL MPI_FINALIZE( IERR )
     END SUBROUTINE
 
     SUBROUTINE MP_BARRIER( )

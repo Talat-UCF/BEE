@@ -1,6 +1,6 @@
 MODULE INPUT
 
-  USE KINDS, ONLY: DP
+  USE KINDS, ONLY: DP_R, DP_I
 
   IMPLICIT NONE
   SAVE
@@ -17,7 +17,7 @@ MODULE INPUT
     ! NV, NC: number of valence and conduction bands  
     ! FUNC: Kernel: PBE, LDA...
 
-      INTEGER, INTENT(OUT)            :: NX, NY, NZ, NV, NC
+      INTEGER(DP_I), INTENT(OUT)            :: NX, NY, NZ, NV, NC
       CHARACTER(len=20), INTENT(OUT)  :: FUNC
       CHARACTER(len=250), INTENT(OUT) :: WFC_PATH
 

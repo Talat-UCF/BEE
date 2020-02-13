@@ -1,6 +1,6 @@
 MODULE IO
 
-  USE KINDS, ONLY: DP
+  USE KINDS, ONLY: DP_R, DP_I
   USE IOTK_MODULE
 
   IMPLICIT NONE
@@ -33,11 +33,11 @@ MODULE IO
     ! NG: Number of maximum G vector
 
       CHARACTER(len=250), INTENT(IN)    :: WFC_PATH
-      INTEGER, INTENT(OUT)     :: ISPIN, NKPTS, NBANDS, NG
-      REAL(DP), INTENT(OUT)    :: A(:,:), B(:,:)
+      INTEGER(DP_I), INTENT(OUT)     	:: ISPIN, NKPTS, NBANDS, NG
+      REAL(DP_R), INTENT(OUT)    		:: A(:,:), B(:,:)
       !Local 
       CHARACTER(IOTK_ATTLENX) :: ATTR
-      INTEGER                 :: IK
+      INTEGER(DP_I)           :: IK
 
       CALL IOTK_OPEN_READ( WFC_UNIT,trim(WFC_PATH)//'/index.xml' )
       CALL IOTK_SCAN_BEGIN( WFC_UNIT,"Dimensions", ATTR=ATTR)
@@ -80,14 +80,14 @@ MODULE IO
     !     The last few CG are then be (0, 0j)
 
       CHARACTER(len=250), INTENT(IN)    :: WFC_PATH
-      INTEGER, INTENT(IN)     :: ISPIN, NKPTS, NBANDS, NG
-      INTEGER, INTENT(OUT)    :: GGRID(:,:,:), NGK(:) 
-      REAL(DP), INTENT(IN)    :: A(:,:), B(:,:)
-      REAL(DP), INTENT(OUT)   :: KPTS(:,:), EBANDS(:,:), OCC(:,:)
-      COMPLEX(DP), INTENT(OUT):: CG(:,:,:)
+      INTEGER(DP_I), INTENT(IN)     	:: ISPIN, NKPTS, NBANDS, NG
+      INTEGER(DP_I), INTENT(OUT)    	:: GGRID(:,:,:), NGK(:) 
+      REAL(DP_R), INTENT(IN)    		:: A(:,:), B(:,:)
+      REAL(DP_R), INTENT(OUT)   		:: KPTS(:,:), EBANDS(:,:), OCC(:,:)
+      COMPLEX(DP_R), INTENT(OUT)		:: CG(:,:,:)
       ! Local
-      CHARACTER(IOTK_ATTLENX) :: ATTR
-      INTEGER                 :: IK
+      CHARACTER(IOTK_ATTLENX) 			:: ATTR
+      INTEGER(DP_I)                 	:: IK
 
       CALL IOTK_OPEN_READ( WFC_UNIT,trim(WFC_PATH)//'/index.xml' )
         CALL IOTK_SCAN_BEGIN( WFC_UNIT,"Wfc_grids", ATTR=ATTR)
@@ -109,25 +109,25 @@ MODULE IO
     END SUBROUTINE
 
     SUBROUTINE READ_KPTS( NKPTS, KPTS )
-      INTEGER, INTENT(IN)     :: NKPTS
-      REAL(DP), INTENT(OUT)   :: KPTS(:,:)
+      INTEGER(DP_I), INTENT(IN)     :: NKPTS
+      REAL(DP_R), INTENT(OUT)   	:: KPTS(:,:)
       ! Local
-      INTEGER                 :: IK
-      CHARACTER(IOTK_ATTLENX) :: ATTR
+      INTEGER(DP_I)                 		:: IK
+      CHARACTER(IOTK_ATTLENX) 		:: ATTR
     
       CALL IOTK_SCAN_BEGIN( WFC_UNIT,"Kmesh", ATTR=ATTR)
-        CALL IOTK_SCAN_DAT(WFC_UNIT,"weights",KPTS(4,1:NKPTS))
-        CALL IOTK_SCAN_DAT(WFC_UNIT,"k",KPTS(1:3,1:NKPTS))
+      CALL IOTK_SCAN_DAT(WFC_UNIT,"weights",KPTS(4,1:NKPTS))
+      CALL IOTK_SCAN_DAT(WFC_UNIT,"k",KPTS(1:3,1:NKPTS))
       CALL IOTK_SCAN_END( WFC_UNIT,"Kmesh")
 
     END SUBROUTINE
 
     SUBROUTINE READ_EBANDS( NKPTS, NBANDS, EBANDS )
-      INTEGER, INTENT(IN)     :: NKPTS, NBANDS
-      REAL(DP), INTENT(OUT)   :: EBANDS(:,:)
+      INTEGER(DP_I), INTENT(IN) :: NKPTS, NBANDS
+      REAL(DP_R), INTENT(OUT)   :: EBANDS(:,:)
       ! Local
-      INTEGER                 :: IK
-      CHARACTER(IOTK_ATTLENX) :: ATTR
+      INTEGER(DP_I)             :: IK
+      CHARACTER(IOTK_ATTLENX) 	:: ATTR
 
       CALL IOTK_SCAN_BEGIN( WFC_UNIT,"Eigenvalues", ATTR=ATTR)
         DO IK = 1, NKPTS
@@ -138,10 +138,10 @@ MODULE IO
     END SUBROUTINE
 
     SUBROUTINE READ_OCC( NKPTS, NBANDS, OCC )
-      INTEGER, INTENT(IN)     :: NKPTS, NBANDS
-      REAL(DP), INTENT(OUT)   :: OCC(:,:)
+      INTEGER(DP_I), INTENT(IN)     :: NKPTS, NBANDS
+      REAL(DP_R), INTENT(OUT)   :: OCC(:,:)
       ! Local
-      INTEGER                 :: IK
+      INTEGER(DP_I)                 :: IK
       CHARACTER(IOTK_ATTLENX) :: ATTR
 
       CALL IOTK_SCAN_BEGIN( WFC_UNIT,"OCCUPATIONS", ATTR=ATTR)
@@ -153,11 +153,11 @@ MODULE IO
     END SUBROUTINE
 
     SUBROUTINE READ_GGRID( NKPTS, NBANDS, NG, NGK, GGRID )
-      INTEGER, INTENT(IN)     :: NKPTS, NBANDS, NG
-      INTEGER, INTENT(IN)     :: NGK(:)
-      INTEGER, INTENT(OUT)    :: GGRID(:,:,:) 
+      INTEGER(DP_I), INTENT(IN)     :: NKPTS, NBANDS, NG
+      INTEGER(DP_I), INTENT(IN)     :: NGK(:)
+      INTEGER(DP_I), INTENT(OUT)    :: GGRID(:,:,:) 
       ! Local
-      INTEGER                 :: IK, IB, IG
+      INTEGER(DP_I)                 :: IK, IB, IG
       CHARACTER(IOTK_ATTLENX) :: ATTR
 
       CALL IOTK_SCAN_BEGIN( WFC_UNIT,"Wfc_grids", ATTR=ATTR)
@@ -173,11 +173,11 @@ MODULE IO
 
 
     SUBROUTINE READ_CG( NKPTS, NBANDS, NG, NGK, CG )
-      INTEGER, INTENT(IN)     :: NKPTS, NBANDS, NG
-      INTEGER, INTENT(IN)     :: NGK(:)
-      COMPLEX(DP), INTENT(OUT):: CG(:,:,:)
+      INTEGER(DP_I), INTENT(IN)     :: NKPTS, NBANDS, NG
+      INTEGER(DP_I), INTENT(IN)     :: NGK(:)
+      COMPLEX(DP_R), INTENT(OUT):: CG(:,:,:)
       ! Local
-      INTEGER                 :: IK, IB, IG
+      INTEGER(DP_I)                 :: IK, IB, IG
       CHARACTER(IOTK_ATTLENX) :: ATTR
 
       CALL IOTK_SCAN_BEGIN( WFC_UNIT,"Eigenvectors", ATTR=ATTR)
