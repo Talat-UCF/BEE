@@ -7,4 +7,3 @@ MODULE kinds
   PUBLIC :: DP
 
 END MODULE
-
