@@ -1,4 +1,4 @@
-MODULE MP
+MODULE MP_INTERFACES
   ! Everything about MPI should be here
   ! Try to use the same name for subroutine, but with MP prefix.
   ! In each sub routine, message can be written out in case of error
@@ -9,9 +9,9 @@ MODULE MP
   IMPLICIT NONE
   SAVE
 
-  PUBLIC :: RANK, NPROC, IONODE
+  PUBLIC :: RANK, NPROC, IONODE, IONODE_ID
 
-  INTEGER :: RANK, NPROC, IERR, TAG, NAMELEN
+  INTEGER :: RANK, NPROC, IERR, TAG, NAMELEN, IONODE_ID
   CHARACTER(LEN=MPI_MAX_PROCESSOR_NAME) :: NODENAME
   LOGICAL :: IONODE
 
@@ -30,7 +30,7 @@ MODULE MP
       CALL MPI_GET_PROCESSOR_NAME( NODENAME, NAMELEN, IERR )
    
       IF ( RANK == 0 ) IONODE = .TRUE.
-
+      IONODE_ID = 0
     END SUBROUTINE
 
     SUBROUTINE MP_FINALIZE( )
