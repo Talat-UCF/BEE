@@ -19,6 +19,7 @@ MODULE EXCITON
       REAL(DP), INTENT(OUT)          :: EIGENS(:)
 
       ! Use IF to calculate each FUNC.
+      EIGENS(:) = 0.0_DP
  
     END SUBROUTINE
 
