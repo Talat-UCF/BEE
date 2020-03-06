@@ -1,0 +1,26 @@
+MODULE MATHLIB
+
+  USE KINDS, 		ONLY: DP
+  USE CONSTANTS,  ONLY: PI, E, II
+  
+  IMPLICIT NONE
+  SAVE
+  
+  PUBLIC :: CROSS_PRODUCT
+  
+CONTAINS
+  
+  FUNCTION CROSS_PRODUCT( A, B )
+
+    IMPLICIT NONE
+  
+    REAL(DP)              :: CROSS_PRODUCT(3)
+    REAL(DP), INTENT(IN)  :: A(3), B(3)
+
+    CROSS_PRODUCT(1) = a(2) * b(3) - a(3) * b(2)
+    CROSS_PRODUCT(2) = a(3) * b(1) - a(1) * b(3)
+    CROSS_PRODUCT(3) = a(1) * b(2) - a(2) * b(1)
+
+  END FUNCTION
+
+END MODULE
