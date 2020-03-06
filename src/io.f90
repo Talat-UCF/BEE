@@ -193,4 +193,14 @@ MODULE IO
 
     END SUBROUTINE
 
+
+    SUBROUTINE GET_CMDARGS( )
+    ! This subroutine gets command arguments for
+    ! specific files
+      IMPLICIT NONE
+      
+
+    
+    END SUBROUTINE
+
 END MODULE
