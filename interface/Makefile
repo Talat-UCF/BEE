@@ -1,6 +1,6 @@
 # Makefile for postprocessing (PP)
 
-QEROOT=/home/duy/data2/Code/q-e
+QEROOT=/storage/data2/PROJ/BEE/duy/q-e
 
 include $(QEROOT)/make.inc
 

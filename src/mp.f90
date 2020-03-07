@@ -1,4 +1,4 @@
-MODULE MP
+MODULE MP_INTERFACES
   ! Everything about MPI should be here
   ! Try to use the same name for subroutine, but with MP prefix.
   ! In each subroutine, message can be written out in case of error

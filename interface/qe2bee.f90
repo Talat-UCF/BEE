@@ -235,14 +235,30 @@ PROGRAM qe2bee
   USE wrappers,  ONLY : f_mkdir_safe
   USE pwcom
   USE fft_base,  ONLY : dfftp
+  USE fft_interfaces, ONLY : fwfft, invfft
+
   USE io_global, ONLY : stdout, ionode, ionode_id
   USE io_files,  ONLY : psfile, pseudo_dir, prefix, tmp_dir
+  USE scf,       ONLY : rho
   USE ions_base, ONLY : ntype => nsp
   USE iotk_module
   USE mp_global, ONLY : mp_startup
   USE mp_pools,  ONLY : kunit
   USE mp_world,  ONLY: world_comm
-  USE mp,        ONLY: mp_bcast
+  USE mp,        ONLY: mp_bcast, mp_rank, mp_sum
+  USE mp_pools, ONLY : inter_pool_comm
+  USE mp_bands, ONLY : nbgrp, inter_bgrp_comm
+  USE scatter_mod,      ONLY : gather_grid
+
+  USE klist,     ONLY : xk, nkstot, ngk, nks, igk_k
+  USE start_k,        ONLY : nk1, nk2, nk3, k1, k2, k3
+  USE control_flags,  ONLY : gamma_only
+  USE ions_base,      ONLY : atm, nat, ityp, tau, nsp
+  USE cell_base,      ONLY : at, bg, alat, omega, tpiba, tpiba2
+  USE wavefunctions,  ONLY : evc, psic
+  USE wvfct, ONLY : wg
+  USE io_files, ONLY : nwordwfc, iunwfc
+
   USE environment,   ONLY : environment_start, environment_end
   !
   IMPLICIT NONE
@@ -250,13 +266,17 @@ PROGRAM qe2bee
   CHARACTER(LEN=256), EXTERNAL :: trimcheck
   CHARACTER(LEN=256) :: outdir
   !
-  INTEGER :: ik, i, kunittmp, ios
+  INTEGER :: ik, i, kunittmp, ios, ib
 
   CHARACTER(len=200) :: pp_file
   CHARACTER(len=200) :: fmt_str 
   CHARACTER(len=iotk_attlenx) :: attr
   LOGICAL :: found, uspp_spsi, ascii, single_file, raw
   REAL(DP) :: emin, emax
+
+  integer, external :: global_kpoint_index
+  integer :: is, ig, ir, iks, ike
+  REAL(DP), ALLOCATABLE :: rhor(:)
 
   NAMELIST /inputpp/ prefix, outdir, uspp_spsi, ascii, single_file, &
                      raw, pseudo_dir, emin, emax
@@ -335,7 +355,76 @@ PROGRAM qe2bee
   CALL read_file
   CALL openfil_pp
   !
+  !WRITE(*, * )mp_rank(world_comm), dfftp%nr1, dfftp%nr2, dfftp%nr3, dfftp%nnr
+  !CALL mp_sum (rho%of_r, inter_pool_comm)
+  !CALL mp_sum (rho%of_r, inter_bgrp_comm)
+  !rho%of_r = rho%of_r / nbgrp
 
+  
+  iks = global_kpoint_index (nkstot, 1)
+  ike = iks + nks - 1
+
+  CALL weights ()
+
+  !rho%of_r (:, :) = 0.0D0
+  ALLOCATE( rhor( dfftp%nr1x * dfftp%nr2x * dfftp%nr3x  ) )
+
+! take psi to R-space, compute rho in R-space
+  DO ik = iks, ike
+    is = isk (ik)
+    !npw = ngk ( ik - iks + 1 )
+    npw = ngk ( ik )
+    write( stdout, * ) ik, npw
+    !CALL davcio (evc, 2*nwordwfc, iunwfc, ik - iks + 1, -1)
+    CALL davcio (evc, 2*nwordwfc, iunwfc, ik, -1)
+    DO ib = 1, nbnd
+      rho%of_r (:, :) = 0.0D0
+      rhor (:) = 0.0D0
+      psic (:) = (0.0D0, 0.0D0)
+      DO ig = 1, npw
+        !psic (dfftp%nl (igk_k (ig, ik-iks+1))) = evc (ig, ib)
+        psic (dfftp%nl (igk_k (ig, ik))) = evc (ig, ib)
+      ENDDO
+      CALL invfft ('Rho', psic, dfftp)
+      DO ir = 1, dfftp%nnr
+        !rho%of_r (ir, is) = rho%of_r (ir, is) + wg (ib, ik) / omega &
+        rho%of_r (ir, is) = rho%of_r (ir, is) + 1 / omega &
+                            * (dble (psic (ir)) **2 + aimag (psic (ir)) **2)
+      ENDDO
+      !CALL mp_sum (rho%of_r, inter_pool_comm)
+      !CALL mp_sum (rho%of_r, inter_bgrp_comm)
+      !rho%of_r = rho%of_r / nbgrp
+      CALL gather_grid (dfftp, rho%of_r(:,1), rhor )
+      WRITE(stdout, * ) ik, ib, sum(rhor) * omega / dfftp%nnr 
+    ENDDO
+  ENDDO
+  !WRITE(*, * )'XX', mp_rank(world_comm), dfftp%nr1, dfftp%nr2, dfftp%nr3, sum(rho%of_r) 
+  !CALL mp_sum (rho%of_r, inter_pool_comm)
+  !CALL mp_sum (rho%of_r, inter_bgrp_comm)
+  !rho%of_r = rho%of_r / nbgrp
+
+  !ALLOCATE( rhor( dfftp%nr1x * dfftp%nr2x * dfftp%nr3x  ) )
+  !write( *,*) 'ZZZ', mp_rank( world_comm), shape( rho%of_r(:,1 ) ), shape( rhor )
+
+  !CALL gather_grid (dfftp, rho%of_r(:,1), rhor )
+
+  !WRITE(*, * )'YY', mp_rank(world_comm), dfftp%nr1, dfftp%nr2, dfftp%nr3,sum(rhor) 
+
+
+  IF ( ionode ) THEN
+      WRITE(stdout, * )dfftp%nr1, dfftp%nr2, dfftp%nr3, dfftp%nnr
+      WRITE(stdout, * )dfftp%nr1x, dfftp%nr2x, dfftp%nr3x, dfftp%nnr
+      WRITE(stdout, * )size(rho%of_r)
+      WRITE(stdout, * )sum(rhor)
+      !WRITE(stdout, *) nat, at, bg, alat, omega, tpiba, tpiba2, nkstot
+      !DO ik = 1, nkstot
+      !DO ib = 1, nbnd
+      !    write(stdout, *) ik, ib, wg( ib, ik )
+      !enddo
+      !enddo
+      write(stdout, * ) size( wg )
+  ENDIF
+  !WRITE(stdout, * )mp_rank(world_comm), dfftp%nr1, dfftp%nr2, dfftp%nr3, dfftp%nnr
 #if defined __MPI
   kunittmp = kunit
 #else
