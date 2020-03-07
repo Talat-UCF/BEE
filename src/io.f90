@@ -43,7 +43,7 @@ MODULE IO
       REAL(DP), INTENT(OUT)    :: A(3,3), B(3,3), ALAT, ECUTWFC, ECUTRHO, NELECT
       !Local 
       CHARACTER(IOTK_ATTLENX) :: ATTR
-      INTEGER                 :: IK
+      INTEGER           :: IK
 
       IF (IONODE) THEN
       CALL IOTK_OPEN_READ( WFC_UNIT,trim(WFC_PATH)//'/index.xml' )
@@ -115,14 +115,14 @@ MODULE IO
     !     The last few CG are then be (0, 0j)
 
       CHARACTER(len=250), INTENT(IN)    :: WFC_PATH
-      INTEGER, INTENT(IN)     :: ISPIN, NKPTS, NBANDS, NG
-      INTEGER, INTENT(OUT)    :: GGRID(:,:,:), NGK(:) 
-      REAL(DP), INTENT(IN)    :: A(:,:), B(:,:)
-      REAL(DP), INTENT(OUT)   :: KPTS(:,:), EBANDS(:,:), OCC(:,:)
-      COMPLEX(DP), INTENT(OUT):: CG(:,:,:)
+      INTEGER, INTENT(IN)     	:: ISPIN, NKPTS, NBANDS, NG
+      INTEGER, INTENT(OUT)    	:: GGRID(:,:,:), NGK(:) 
+      REAL(DP), INTENT(IN)    		:: A(:,:), B(:,:)
+      REAL(DP), INTENT(OUT)   		:: KPTS(:,:), EBANDS(:,:), OCC(:,:)
+      COMPLEX(DP), INTENT(OUT)		:: CG(:,:,:)
       ! Local
-      CHARACTER(IOTK_ATTLENX) :: ATTR
-      INTEGER                 :: IK
+      CHARACTER(IOTK_ATTLENX) 			:: ATTR
+      INTEGER                 	:: IK
 
       CALL IOTK_OPEN_READ( WFC_UNIT,trim(WFC_PATH)//'/index.xml' )
         CALL IOTK_SCAN_BEGIN( WFC_UNIT,"Wfc_grids", ATTR=ATTR)
@@ -145,24 +145,24 @@ MODULE IO
 
     SUBROUTINE READ_KPTS( NKPTS, KPTS )
       INTEGER, INTENT(IN)     :: NKPTS
-      REAL(DP), INTENT(OUT)   :: KPTS(:,:)
+      REAL(DP), INTENT(OUT)   	:: KPTS(:,:)
       ! Local
-      INTEGER                 :: IK
-      CHARACTER(IOTK_ATTLENX) :: ATTR
+      INTEGER                 		:: IK
+      CHARACTER(IOTK_ATTLENX) 		:: ATTR
     
       CALL IOTK_SCAN_BEGIN( WFC_UNIT,"Kmesh", ATTR=ATTR)
-        CALL IOTK_SCAN_DAT(WFC_UNIT,"weights",KPTS(4,1:NKPTS))
-        CALL IOTK_SCAN_DAT(WFC_UNIT,"k",KPTS(1:3,1:NKPTS))
+      CALL IOTK_SCAN_DAT(WFC_UNIT,"weights",KPTS(4,1:NKPTS))
+      CALL IOTK_SCAN_DAT(WFC_UNIT,"k",KPTS(1:3,1:NKPTS))
       CALL IOTK_SCAN_END( WFC_UNIT,"Kmesh")
 
     END SUBROUTINE
 
     SUBROUTINE READ_EBANDS( NKPTS, NBANDS, EBANDS )
-      INTEGER, INTENT(IN)     :: NKPTS, NBANDS
+      INTEGER, INTENT(IN) :: NKPTS, NBANDS
       REAL(DP), INTENT(OUT)   :: EBANDS(:,:)
       ! Local
-      INTEGER                 :: IK
-      CHARACTER(IOTK_ATTLENX) :: ATTR
+      INTEGER             :: IK
+      CHARACTER(IOTK_ATTLENX) 	:: ATTR
 
       CALL IOTK_SCAN_BEGIN( WFC_UNIT,"Eigenvalues", ATTR=ATTR)
         DO IK = 1, NKPTS
@@ -226,6 +226,16 @@ MODULE IO
         ENDDO
       CALL IOTK_SCAN_END( WFC_UNIT,"Eigenvectors")
 
+    END SUBROUTINE
+
+
+    SUBROUTINE GET_CMDARGS( )
+    ! This subroutine gets command arguments for
+    ! specific files
+      IMPLICIT NONE
+      
+
+    
     END SUBROUTINE
 
 END MODULE
