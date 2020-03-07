@@ -7,6 +7,11 @@ MODULE QE_INTERFACE
   IMPLICIT NONE
   SAVE
 
+  INTEGER :: VBM(2), CBM(2)
+  ! Indices for VBM and CBM
+
+  PUBLIC :: VBM, CBM
+ 
   INTERFACE READ_QE
     MODULE PROCEDURE READ_QE
   END INTERFACE
@@ -141,6 +146,14 @@ MODULE QE_INTERFACE
          WRITE(STDOUT, '(5X,"WARNING: CHARGE DENSITY DOES NOT PRODUCE THE EXPECTED NUMBER OF ELECTRONS",F16.8," VS ",F16.8 )') SUM(rhor(:)) * omega / size(rhor(:)), NELEC
        ENDIF
      ENDIF
+
+     ! Determine VBM and CBM for each SPIN
+     DO IS = 1, NSPIN
+       rhor (:) = 0.0D0
+       CALL GETHER_GRID(DFFTP, (RHO%OF_R(:,1) + (-1)**(IS-1) * RHO%OF_R(:,2) ) / 2.0_DP, RHOR(:) )
+       VBM( IS ) = NINT( SUM(RHOR(:)) * OMEGA / SIZE(RHOR(:)) )
+       IF (IONODE) WRITE(STDOUT, '(5X,"VALENCE BAND FOR SPIN ",I2," :", I2)' ) IS, VBM( IS )
+     ENDDO
      ! Check rho%of_r(:,1)
      !fileout = 'CHGCAR.vasp'
      !CALL WRITE_CHGCAR( rho%of_r(:,1), fileout )
