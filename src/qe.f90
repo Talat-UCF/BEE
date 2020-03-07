@@ -9,8 +9,7 @@ MODULE QE_INTERFACE
 
   INTEGER :: VBM(2), CBM(2)
   ! Indices for VBM and CBM
-
-  PUBLIC :: VBM, CBM
+  PUBLIC :: VBM, CBM, READ_QE, CAL_PSIC
  
   INTERFACE READ_QE
     MODULE PROCEDURE READ_QE
@@ -148,12 +147,21 @@ MODULE QE_INTERFACE
      ENDIF
 
      ! Determine VBM and CBM for each SPIN
-     DO IS = 1, NSPIN
+     IF ( NSPIN == 1 ) THEN
        rhor (:) = 0.0D0
-       CALL GETHER_GRID(DFFTP, (RHO%OF_R(:,1) + (-1)**(IS-1) * RHO%OF_R(:,2) ) / 2.0_DP, RHOR(:) )
-       VBM( IS ) = NINT( SUM(RHOR(:)) * OMEGA / SIZE(RHOR(:)) )
-       IF (IONODE) WRITE(STDOUT, '(5X,"VALENCE BAND FOR SPIN ",I2," :", I2)' ) IS, VBM( IS )
-     ENDDO
+       CALL GATHER_GRID(DFFTP, (RHO%OF_R(:,1)) / 2.0_DP, RHOR(:) )
+       VBM( 1 ) = NINT( SUM(RHOR(:)) * OMEGA / SIZE(RHOR(:)) )
+       CBM( 1 ) = VBM( 1 ) + 1
+       IF (IONODE) WRITE(STDOUT, '(5X,"VALENCE BAND MAXIMUM:", I2)' ) VBM( 1 )
+     ELSE
+       DO IS = 1, NSPIN
+         rhor (:) = 0.0D0
+         CALL GATHER_GRID(DFFTP, (RHO%OF_R(:,1) + (-1)**(IS - 1) * RHO%OF_R(:,2)) / 2.0_DP, RHOR(:) )
+         VBM( IS ) = NINT( SUM(RHOR(:)) * OMEGA / SIZE(RHOR(:)) )
+         CBM( IS ) = VBM( IS ) + 1
+         IF (IONODE) WRITE(STDOUT, '(5X,"VALENCE BAND MAXIMUM FOR SPIN ",I2,":", I2)' ) IS, VBM( IS )
+       ENDDO
+     ENDIF
      ! Check rho%of_r(:,1)
      !fileout = 'CHGCAR.vasp'
      !CALL WRITE_CHGCAR( rho%of_r(:,1), fileout )
