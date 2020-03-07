@@ -7,11 +7,11 @@ FC=mpif90
 FLAG=
 
 
-SOURCE=  kinds.o constants.o mp.o info.o io.o input.o density.o  interaction.o exciton.o main.o 
+SOURCE=  kinds.o constants.o mp.o info.o io.o input.o qe.o density.o  interaction.o exciton.o main.o 
 IOTKLIB=$(QEROOT)/iotk/src/libiotk.a
 IOTKINC=-I$(QEROOT)/iotk/src/
 
-INPUTFROMFILEOBJ=$(QEROOT)/Modules/inpfile.o #$(QEROOT)/Modules/fft_base.o
+INPUTFROMFILEOBJ=#$(QEROOT)/Modules/inpfile.o #$(QEROOT)/Modules/fft_base.o
 
 FFTINC=-I$(QEROOT)/FFTXlib
 SCFINC=-I$(QEROOT)/PW/src

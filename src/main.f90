@@ -1,52 +1,70 @@
-PROGRAM bee
-! Here we list all used module
+PROGRAM BEE
+! HERE WE LIST ALL USED MODULE
   USE KINDS,        ONLY: DP
   !USE MPI
   !USE MP_INTERFACES,   ONLY: MP_INIT, MP_FINALIZE, IONODE, RANK, IONODE_ID
-  USE mp_global, ONLY : mp_startup,  mp_global_end 
-  USE mp_pools,  ONLY : kunit
-  USE mp_world,  ONLY: world_comm
-  USE mp,        ONLY: mp_bcast, mp_rank
-  USE io_global, ONLY : STDIN, stdout, ionode, ionode_id
-  USE environment,   ONLY : environment_start, environment_end
+  USE MP_GLOBAL, ONLY : MP_STARTUP,  MP_GLOBAL_END
+  USE MP_POOLS,  ONLY : KUNIT
+  USE MP_WORLD,  ONLY: WORLD_COMM
+  USE MP,        ONLY: MP_BCAST, MP_RANK
+  USE IO_GLOBAL, ONLY : STDIN, STDOUT, IONODE, IONODE_ID
+  USE IO_FILES,  ONLY : PREFIX
+  USE ENVIRONMENT,   ONLY : ENVIRONMENT_START, ENVIRONMENT_END
   USE INFO,         ONLY: BEE_INFO
   USE INPUT,        ONLY: LOAD_DEFAULT
+  USE QE_INTERFACE, ONLY: READ_QE, CAL_XC
   USE IO,           ONLY: READ_INFO, READ_WFC !, STDIN !, STDOUT
-  USE DENSITY,      ONLY: CAL_DENSITIES 
-  USE INTERACTION,  ONLY: CAL_INTERACTION
-  USE EXCITON,      ONLY: CAL_BINDINGENERGY
+
+  USE FFT_BASE,  ONLY : DFFTP
+  USE SCF,       ONLY : RHO
+  USE MP_POOLS, ONLY : INTER_POOL_COMM
+  USE MP_BANDS, ONLY : NBGRP, INTER_BGRP_COMM
+  USE SCATTER_MOD,      ONLY : GATHER_GRID
+
+  USE KLIST,     ONLY : XK, NKSTOT, NGK, NKS, IGK_K, WK, NELEC
+  USE IONS_BASE,      ONLY : ATM, NAT, ITYP, TAU, NSP
+  USE CELL_BASE,      ONLY : AT, BG, ALAT, OMEGA, TPIBA, TPIBA2
+  USE WAVEFUNCTIONS,  ONLY : EVC, PSIC
+  USE WVFCT, ONLY : NBND, WG, ET, NPW
+  USE LSDA_MOD,  ONLY: NSPIN, ISK
+
+  !USE DENSITY,      ONLY: CAL_DENSITIES 
+  !USE INTERACTION,  ONLY: CAL_INTERACTION
+  !USE EXCITON,      ONLY: CAL_BINDINGENERGY
 
   IMPLICIT NONE
   SAVE
 
-  INTEGER                  :: ISPIN, NKPTS, NBANDS, NG
-  INTEGER,     ALLOCATABLE :: GGRID(:,:,:), NGK(:)
-  REAL(DP),    ALLOCATABLE :: KPTS(:,:), EBANDS(:,:), OCC(:,:), EIGENS(:)
-  REAL(DP)                 :: ALAT, ECUTWFC, ECUTRHO, A(3,3), B(3,3), NELECT
-  COMPLEX(DP), ALLOCATABLE :: CG(:,:,:), F_KQ(:,:)
+  !INTEGER                  :: ISPIN, NKPTS, NBANDS, NG
+  !INTEGER,     ALLOCATABLE :: GGRID(:,:,:), NGK(:)
+  !REAL(DP),    ALLOCATABLE :: KPTS(:,:), EBANDS(:,:), OCC(:,:), EIGENS(:)
+  !REAL(DP)                 :: ALAT, ECUTWFC, ECUTRHO, A(3,3), B(3,3), NELECT
+  !COMPLEX(DP), ALLOCATABLE :: CG(:,:,:), F_KQ(:,:)
   
   INTEGER                  :: NR1, NR2, NR3, NR(3), NV, NC
-  CHARACTER(len=20)        :: FUNC
+  CHARACTER(len=250)        :: TDDFTXC 
 
-  COMPLEX(DP), ALLOCATABLE :: N(:,:,:), NP(:,:,:), NPP(:,:,:)
+  !COMPLEX(DP), ALLOCATABLE :: N(:,:,:), NP(:,:,:), NPP(:,:,:)
 
-  CHARACTER(len=250)       :: WFC_PATH 
+  CHARACTER(len=250)       :: WFC_PATH, OUTDIR 
   LOGICAL                  :: QE
   !local
-  INTEGER                  :: IK, IB, IG
+  INTEGER                  :: IK, IB, IG, IS
  
   INTEGER                  :: IERR 
+  REAL(DP), ALLOCATABLE    :: RHOR(:)
 
-  NAMELIST / inputbee / NR1, NR2, NR3, FUNC, NV, NC, WFC_PATH, QE 
-
+  NAMELIST / inputbee / NR1, NR2, NR3, TDDFTXC, NV, NC, WFC_PATH, QE, OUTDIR, PREFIX 
 
 
   !CALL MP_INIT( )
   CALL mp_startup( )
+  CALL environment_start ( 'BEE' )
+
   CALL BEE_INFO( )
 
   ! Input
-  CALL LOAD_DEFAULT( NR1, NR2, NR3, NV, NC, FUNC, WFC_PATH, QE )
+  CALL LOAD_DEFAULT( NR1, NR2, NR3, NV, NC, TDDFTXC, WFC_PATH, QE, OUTDIR, PREFIX )
   IF (IONODE) THEN
     CALL INPUT_FROM_FILE( )
     READ(STDIN,inputbee)
@@ -63,44 +81,62 @@ PROGRAM bee
   CALL MP_BCAST( NC, IONODE_ID, WORLD_COMM ) 
   CALL MP_BCAST( WFC_PATH, IONODE_ID, WORLD_COMM ) 
   CALL MP_BCAST( QE, IONODE_ID, WORLD_COMM ) 
-  WRITE( *,*) mp_rank(world_comm), NR, NV, NC, FUNC, WFC_PATH  
-  !
+  CALL MP_BCAST( OUTDIR, IONODE_ID, WORLD_COMM ) 
+  CALL MP_BCAST( PREFIX, IONODE_ID, WORLD_COMM ) 
  
-  CALL READ_INFO( WFC_PATH, ISPIN, NKPTS, NBANDS, A, B, ALAT, NG, ECUTWFC, ECUTRHO, NR, NELECT )
-  WRITE( *,*) mp_rank(world_comm), ISPIN, NKPTS, NBANDS, A, B, ALAT, NG, ECUTWFC, ECUTRHO, NR, NELECT 
+  ! CALL QE interface if QE = .True.
+  ! This would read data from QE outdir, then calculate charge density (N) and
+  ! return the following: KPTS, EBANDS, OCC, NGK, GGRID...
+  IF ( QE ) CALL READ_QE( OUTDIR, TDDFTXC ) !, NR, NV, NC )
+
+  ! TEST CHARGE AGAIN
+  !ALLOCATE( rhor( dfftp%nr1x * dfftp%nr2x * dfftp%nr3x  ) )
+  !rhor (:) = 0.0D0
+  !CALL gather_grid (dfftp, rho%of_r(:,1), rhor(:) )
+  ! Check if nelec is correct
+  !IF ( IONODE ) THEN
+  !  IF ( ABS(SUM(rhor) * omega / size(rhor) - NELEC ) > 1.d-5 ) THEN
+  !    WRITE(STDOUT, '(5X,"WARNING: CHARGE DENSITY DOES NOT PRODUCE THE EXPECTED NUMBER OF ELECTRONS",F16.8," VS ",F16.8 )') SUM(rhor) * omega / size(rhor), NELEC
+  !  ENDIF
+  !ENDIF
+  ! END TEST CHARGE 
+
+  !CALL CAL_XC( )
+  !CALL READ_INFO( WFC_PATH, ISPIN, NKPTS, NBANDS, A, B, ALAT, NG, ECUTWFC, ECUTRHO, NR, NELECT )
+  !WRITE( *,*) mp_rank(world_comm), ISPIN, NKPTS, NBANDS, A, B, ALAT, NG, ECUTWFC, ECUTRHO, NR, NELECT 
 
   !
-  ALLOCATE( KPTS  ( 4, NKPTS          ) )
-  ALLOCATE( EBANDS( NKPTS, NBANDS     ) )
-  ALLOCATE( OCC   ( NKPTS, NBANDS     ) )
-  ALLOCATE( NGK   ( NKPTS             ) )
-  ALLOCATE( GGRID ( NKPTS,      3, NG ) )
-  ALLOCATE( CG    ( NKPTS, NBANDS, NG ) )
-  CG = CMPLX(0.,0.)
+  !ALLOCATE( KPTS  ( 4, NKPTS          ) )
+  !ALLOCATE( EBANDS( NKPTS, NBANDS     ) )
+  !ALLOCATE( OCC   ( NKPTS, NBANDS     ) )
+  !ALLOCATE( NGK   ( NKPTS             ) )
+  !ALLOCATE( GGRID ( NKPTS,      3, NG ) )
+  !ALLOCATE( CG    ( NKPTS, NBANDS, NG ) )
+  !CG = CMPLX(0.,0.)
 
-  CALL READ_WFC( WFC_PATH, ISPIN, NKPTS, NBANDS, NG, KPTS, EBANDS, OCC, A, B, GGRID, CG, NGK )
+  !CALL READ_WFC( WFC_PATH, ISPIN, NKPTS, NBANDS, NG, KPTS, EBANDS, OCC, A, B, GGRID, CG, NGK )
   
-  IK = 5
-  IB = 3
-  DO IG = 1, 3 !NG !K(IK)
-    WRITE(*,*) CG(IK, IB, IG )
+  !IK = 5
+  !IB = 3
+  !DO IG = 1, 3 !NG !K(IK)
+  !  WRITE(*,*) CG(IK, IB, IG )
     !WRITE(*,"(3I5)")GGRID(IK, 1, IG) , GGRID(IK, 2, IG), GGRID(IK, 3, IG)
-  ENDDO
+  !ENDDO
 
-  ALLOCATE( N( NR(1), NR(2), NR(3) ) )
-  ALLOCATE( NP( NR(1), NR(2), NR(3) ) )
-  ALLOCATE( NPP( NR(1), NR(2), NR(3) ) )
-  CALL CAL_DENSITIES( ISPIN, NKPTS, KPTS, NBANDS, EBANDS, OCC, A, B, ALAT, NG, NGK, GGRID, CG, NR, N, NP, NPP, ECUTRHO )
+  !ALLOCATE( N( NR(1), NR(2), NR(3) ) )
+  !ALLOCATE( NP( NR(1), NR(2), NR(3) ) )
+  !ALLOCATE( NPP( NR(1), NR(2), NR(3) ) )
+  !CALL CAL_DENSITIES( ISPIN, NKPTS, KPTS, NBANDS, EBANDS, OCC, A, B, ALAT, NG, NGK, GGRID, CG, NR, N, NP, NPP, ECUTRHO )
   ! Allocate memory for nessary for F_KQ
-  ALLOCATE( F_KQ  ( NKPTS, NKPTS ) )
+  !ALLOCATE( F_KQ  ( NKPTS, NKPTS ) )
   ! Here we calculate F_KQ for one functional, which is determined by input
-  CALL CAL_INTERACTION( GGRID, CG, N, NP, NPP, FUNC, NV, NC, F_KQ )  !Figure correct arg later
+  !CALL CAL_INTERACTION( GGRID, CG, N, NP, NPP, FUNC, NV, NC, F_KQ )  !Figure correct arg later
   !
-  ALLOCATE( EIGENS( NBANDS + 10 ) )
-  CALL CAL_BINDINGENERGY( F_KQ, EIGENS  )
+  !ALLOCATE( EIGENS( NBANDS + 10 ) )
+  !CALL CAL_BINDINGENERGY( F_KQ, EIGENS  )
   
-  CALL  environment_end( 'BEE' )
-  CALL mp_global_end( )
+  CALL  ENVIRONMENT_END( 'BEE' )
+  CALL MP_GLOBAL_END( )
 
 ! 
 END PROGRAM
