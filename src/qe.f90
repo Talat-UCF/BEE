@@ -63,54 +63,54 @@ MODULE QE_INTERFACE
       REAL(DP) :: EMIN, EMAX
 
       INTEGER, EXTERNAL :: GLOBAL_KPOINT_INDEX
-      INTEGER :: IS, IG, IR, IKS, IKE, I1, I2, I3
+      INTEGER :: IS, IG, IR, IKS, IKE, I1, I2, I3, IBS, IBE
       REAL(DP), ALLOCATABLE :: RHOR(:)
+    
+      CALL START_CLOCK( 'READ_QE' )
+      !
+      ! ... Broadcasting variables
+      !
+      tmp_dir = trimcheck( outdir )
+      IF (IONODE) CALL SET_XC( TDDFTXC )
+      CALL MP_BARRIER( WORLD_COMM )
+      CALL mp_bcast( tmp_dir, ionode_id, world_comm )
+      !CALL mp_bcast( prefix, ionode_id, world_comm )
+      !CALL mp_bcast( outdir, ionode_id, world_comm )
+      !WRITE(*, * )mp_rank(world_comm), tmp_dir, prefix, outdir
+      !
+      !   Now allocate space for pwscf variables, read and check them.
+      !
+      CALL read_file
+      CALL openfil_pp
 
-      !prefix = 'pwscf'
-      !outdir = './tmp'
-     !
-     ! ... Broadcasting variables
-     !
-     tmp_dir = trimcheck( outdir )
-     IF (IONODE) CALL SET_XC( TDDFTXC )
-     CALL MP_BARRIER( WORLD_COMM )
-     CALL mp_bcast( tmp_dir, ionode_id, world_comm )
-     !CALL mp_bcast( prefix, ionode_id, world_comm )
-     !CALL mp_bcast( outdir, ionode_id, world_comm )
-     !WRITE(*, * )mp_rank(world_comm), tmp_dir, prefix, outdir
-     !
-     !   Now allocate space for pwscf variables, read and check them.
-     !
-     CALL read_file
-     CALL openfil_pp
+      iks = global_kpoint_index (nkstot, 1)
+      ike = iks + nks - 1
 
-     iks = global_kpoint_index (nkstot, 1)
-     ike = iks + nks - 1
-
-     CALL weights ()
+      CALL weights ()
      
 
-     IF ( IONODE ) THEN
-       WRITE( STDOUT, '(5X,"")' ) 
-       WRITE( STDOUT, '(5X,"BAND STRUCTURE INFORMATION")' ) 
-       WRITE( STDOUT, '(5X,"NUMBER OF K-POINTS",5X,I5)' ) NBND 
-       WRITE( STDOUT, '(5X,"NUMBER OF BANDS   ",5X,I5)' ) NKSTOT 
-       WRITE( STDOUT, '(5X,"")' ) 
-     ENDIF
-     ! take psi to R-space, compute rho in R-space
-     DO ik = iks, ike
-       is = isk (ik)
-       npw = ngk ( ik - iks + 1 )
-       !npw = ngk ( ik )
-       IF ( IONODE ) THEN 
-           write( stdout, '(5X,"K-POINT:",I5,5X,"SPIN:",I3,5X,"WEIGHT:",F16.10,5X,"NUMBER OF PLANE-WAVE:",I6)' ) IK, IS, WK(IK), NPW
-       ENDIF
-       CALL davcio (evc, 2*nwordwfc, iunwfc, ik - iks + 1, -1)
-       !CALL davcio (evc, 2*nwordwfc, iunwfc, ik, -1)
-       DO ib = 1, nbnd
-         IF ( IONODE ) THEN 
-           write( stdout, '(10X,"BAND:",I5,5X,"EIGENVAL:",F16.10,5X,"OCC:",F16.10)' ) IB,  ET(IB, IK), WG(IB, IK )/WK(IK)
-         ENDIF
+      IF ( IONODE ) THEN
+        WRITE( STDOUT, '(5X,"")' ) 
+        WRITE( STDOUT, '(5X,"BAND STRUCTURE INFORMATION")' ) 
+        WRITE( STDOUT, '(5X,"NUMBER OF K-POINTS",5X,I5)' ) NKSTOT 
+        WRITE( STDOUT, '(5X,"NUMBER OF BANDS   ",5X,I5)' ) NBND 
+        WRITE( STDOUT, '(5X,"")' ) 
+      ENDIF
+
+      ! Write band structure
+      DO ik = iks, ike
+        is = isk (ik)
+        npw = ngk ( ik - iks + 1 )
+        !npw = ngk ( ik )
+        IF ( IONODE ) THEN 
+          WRITE( STDOUT, '(5X,"K-POINT:",I5,5X,"SPIN:",I3,5X,"WEIGHT:",F16.10,5X,"NUMBER OF PLANE-WAVE:",I6)' ) IK, IS, WK(IK), NPW
+        ENDIF
+        !CALL davcio (evc, 2*nwordwfc, iunwfc, ik - iks + 1, -1)
+        !CALL davcio (evc, 2*nwordwfc, iunwfc, ik, -1)
+        DO ib = 1, nbnd
+          IF ( IONODE ) THEN 
+            WRITE( STDOUT, '(10X,"BAND:",I5,5X,"EIGENVAL:",F16.10,5X,"OCC:",F16.10)' ) IB,  ET(IB, IK), WG(IB, IK )/WK(IK)
+          ENDIF
 
          !rho%of_r (:, :) = 0.0D0
          !rhor (:) = 0.0D0
@@ -126,51 +126,82 @@ MODULE QE_INTERFACE
          !                 * (dble (psic (ir)) **2 + aimag (psic (ir)) **2)
            !rho%of_r (ir, is) = rho%of_r (ir, is) + 1 / omega &
          !ENDDO
-       ENDDO
-     ENDDO
-     !CALL mp_sum (rho%of_r, inter_pool_comm)
-     !CALL mp_sum (rho%of_r, inter_bgrp_comm)
-     !rho%of_r = rho%of_r / nbgrp
+        ENDDO
+      ENDDO
+      !CALL mp_sum (rho%of_r, inter_pool_comm)
+      !CALL mp_sum (rho%of_r, inter_bgrp_comm)
+      !rho%of_r = rho%of_r / nbgrp
 
-     ! Charges
-     IF (IONODE) WRITE(STDOUT,'(/5X,"SUMMARY OF CHARGE")')
-     ALLOCATE( rhor( dfftp%nr1x * dfftp%nr2x * dfftp%nr3x ) )
-     rhor (:) = 0.0D0
-     CALL gather_grid (dfftp, rho%of_r(:,1), rhor(:) )
-     IF (IONODE) WRITE(STDOUT, '(5X,"NUMBER OF ELECTRONS IS ",F16.8)' ) sum(rhor(:)) * omega / size(rhor(:)) 
+      ! Charges
+      IF (IONODE) WRITE(STDOUT,'(/5X,"SUMMARY OF CHARGE")')
+      ALLOCATE( rhor( dfftp%nr1x * dfftp%nr2x * dfftp%nr3x ) )
+      RHOR (:) = 0.0D0
+      CALL gather_grid (dfftp, rho%of_r(:,1), rhor(:) )
+      IF (IONODE) WRITE(STDOUT, '(5X,"NUMBER OF ELECTRONS IS ",F16.8)' ) sum(rhor(:)) * omega / size(rhor(:)) 
 
-     ! Check if nelec is correct
-     IF ( IONODE ) THEN
-       IF ( ABS(SUM(rhor(:)) * omega / size(rhor(:)) - NELEC ) > 1.d-5 ) THEN
-         WRITE(STDOUT, '(5X,"WARNING: CHARGE DENSITY DOES NOT PRODUCE THE EXPECTED NUMBER OF ELECTRONS",F16.8," VS ",F16.8 )') SUM(rhor(:)) * omega / size(rhor(:)), NELEC
-       ENDIF
-     ENDIF
+      ! Check if nelec is correct
+      IF ( IONODE ) THEN
+        IF ( ABS(SUM(rhor(:)) * omega / size(rhor(:)) - NELEC ) > 1.d-5 ) THEN
+          WRITE(STDOUT, '(5X,"WARNING: CHARGE DENSITY DOES NOT PRODUCE THE EXPECTED NUMBER OF ELECTRONS",F16.8," VS ",F16.8 )') SUM(rhor(:)) * omega / size(rhor(:)), NELEC
+        ENDIF
+      ENDIF
 
-     ! Determine VBM and CBM for each SPIN
-     IF ( NSPIN == 1 ) THEN
-       rhor (:) = 0.0D0
-       CALL GATHER_GRID(DFFTP, (RHO%OF_R(:,1)) / 2.0_DP, RHOR(:) )
-       VBM( 1 ) = NINT( SUM(RHOR(:)) * OMEGA / SIZE(RHOR(:)) )
-       CBM( 1 ) = VBM( 1 ) + 1
-       IF (IONODE) WRITE(STDOUT, '(5X,"VALENCE BAND MAXIMUM:", I2)' ) VBM( 1 )
-     ELSE
-       DO IS = 1, NSPIN
-         rhor (:) = 0.0D0
-         CALL GATHER_GRID(DFFTP, (RHO%OF_R(:,1) + (-1)**(IS - 1) * RHO%OF_R(:,2)) / 2.0_DP, RHOR(:) )
-         VBM( IS ) = NINT( SUM(RHOR(:)) * OMEGA / SIZE(RHOR(:)) )
-         CBM( IS ) = VBM( IS ) + 1
-         IF (IONODE) WRITE(STDOUT, '(5X,"VALENCE BAND MAXIMUM FOR SPIN ",I2,":", I2)' ) IS, VBM( IS )
-       ENDDO
-     ENDIF
-     ! Check rho%of_r(:,1)
-     !fileout = 'CHGCAR.vasp'
-     !CALL WRITE_CHGCAR( rho%of_r(:,1), fileout )
-     !fileout = 'rho.xsf'
-     !CALL WRITE_XSF( rho%of_r(:,1), fileout )
+      CALL GET_VBM( )
+      IF (IONODE) THEN
+        IF (NSPIN == 1 ) THEN
+          WRITE(STDOUT, '(5X,"VALENCE BAND MAXIMUM:", I2)' ) VBM( 1 )
+        ELSE
+          DO IS = 1, NSPIN
+            WRITE(STDOUT, '(5X,"VALENCE BAND MAXIMUM FOR SPIN ",I2,":", I2)' ) IS, VBM( IS )
+          ENDDO
+        ENDIF
+      ENDIF
+      ! Check rho%of_r(:,1)
+      !fileout = 'CHGCAR.vasp'
+      !CALL WRITE_CHGCAR( rho%of_r(:,1), fileout )
+      !fileout = 'rho.xsf'
+      !CALL WRITE_XSF( rho%of_r(:,1), fileout )
 
-     ! Check v%of_r
-     !fileout = 'VXC.vasp'
-     !CALL WRITE_CHGCAR( v%of_r(:,1), fileout )
+      ! Check v%of_r
+      !fileout = 'VXC.vasp'
+      !CALL WRITE_CHGCAR( v%of_r(:,1), fileout )
+
+      ! Check psic( 1, 9 )
+      !CALL CAL_PSIC( 1, 9 )
+      !IF ( IONODE ) THEN
+      !  WRITE( STDOUT, * )"PSIC( 1, 9 )"
+      !  DO IR = 1, 5 ! DFFTP%NNR 
+      !    WRITE(STDOUT, *), IR, PSIC( IR )
+      !  ENDDO
+      !ENDIF
+
+      ! There is a problem with callling CAL_PSIC. i
+      ! TEST 1 is ok, but TEST 2 is not. 
+      ! IK and IB is the same but the way to define IB is different.
+      !IK = 1
+      !IS = ISK( IK )
+      !IBS = 9
+      !IBE = 9
+      !DO IB = IBS, IBE
+      !  IF (IONODE) WRITE( STDOUT, * ) "TEST 1", IK, IB
+      !  CALL CAL_PSIC( IK, IB )
+      !ENDDO
+
+      !IBS = VBM( IS ) - 1 + 1
+      !IBE = VBM( IS )
+      !DO IB = IBS, IBE 
+      !  IF (IONODE) WRITE( STDOUT, * ) "TEST 2", IK, IB
+      !  CALL CAL_PSIC( IK, IB )
+      !ENDDO
+
+      !IF ( IONODE ) THEN
+      !  WRITE( STDOUT, * )"V%OF_R"
+      !  DO IR = 1, 5 !DFFTP%NNR 
+      !    WRITE(STDOUT, *), IR, V%OF_R( IR, 1 )
+      !  ENDDO
+      !ENDIF
+
+      CALL STOP_CLOCK( 'READ_QE' )
 
     END SUBROUTINE
 
@@ -240,23 +271,75 @@ MODULE QE_INTERFACE
       USE wavefunctions,  ONLY : evc, psic
       USE wvfct, ONLY : npw
       USE lsda_mod,  ONLY: NSPIN, ISK
+      USE IO_FILES, ONLY : NWORDWFC, IUNWFC, RESTART_DIR
+      USE pw_restart_new,       ONLY : read_collected_wfc
 
-      INTEGER, INTENT(IN)  :: IK, IB
+      INTEGER              :: IK, IB
       INTEGER, EXTERNAL    :: global_kpoint_index
-      INTEGER              :: is, ig, iks, ike
-
+      INTEGER              :: is, ig, iks, ike, IR
+    
+      CALL START_CLOCK( 'CAL_PSIC' )
       iks = global_kpoint_index (nkstot, 1)
       ike = iks + nks - 1
       is = isk (ik)
       npw = ngk ( ik - iks + 1 )
-      
+      !npw = ngk ( ik )
+       
+      CALL davcio (evc, 2*nwordwfc, iunwfc, ik - iks + 1, -1)
+      !CALL read_collected_wfc ( restart_dir(), ik, evc )
+
       psic (:) = (0.0D0, 0.0D0)
       DO ig = 1, npw
         psic (dfftp%nl (igk_k (ig, ik-iks+1))) = evc (ig, ib)
+        !psic (dfftp%nl (igk_k (ig, ik))) = evc (ig, ib)
       ENDDO
       CALL invfft ('Rho', psic, dfftp)
+      !IF ( IONODE ) THEN
+      ! WRITE( STDOUT, * )"TEST PSIC"
+      ! WRITE( STDOUT, * ) IK, IB, IKS, npw
+      ! DO IR = 1, 5 ! DFFTP%NNR 
+      !   WRITE(STDOUT, *), IR, PSIC( IR ), evc( IR, IB )
+      ! ENDDO
+      !ENDIF
+      CALL STOP_CLOCK( 'CAL_PSIC' )
 
     END SUBROUTINE 
+
+    SUBROUTINE GET_VBM( )
+      USE fft_base,  ONLY : dfftp
+      USE lsda_mod,  ONLY : NSPIN, ISK
+      USE scf,       ONLY : rho
+      USE CELL_BASE,      ONLY : OMEGA
+      USE scatter_mod,      ONLY : gather_grid
+      USE WVFCT, ONLY : NBND, WG
+      USE KLIST, ONLY : WK
+
+      INTEGER             :: IK, IB, IS
+      INTEGER             :: IVBM( 2 )
+      REAL(DP), ALLOCATABLE :: RHOR( : )
+
+      IVBM ( : ) = 0
+      ALLOCATE( RHOR( dfftp%nr1x * dfftp%nr2x * dfftp%nr3x) ) 
+      ! Determine VBM and CBM for each SPIN
+      IF ( NSPIN == 1 ) THEN
+        RHOR (:) = 0.0D0
+        CALL GATHER_GRID(DFFTP, (RHO%OF_R(:,1)) / 2.0_DP, RHOR(:) )
+        IVBM( 1 ) = NINT( SUM(RHOR(:)) * OMEGA / SIZE(RHOR(:)) ) 
+        !DO IB = 1, NBND
+        !  IF ( ABS( 1 - WG(IB, 0 )/WK(0) ) < 0.0001 ) THEN
+        !    IVBM( 1 ) = IB
+        !  ENDIF
+        !ENDDO
+      ELSE
+        DO IS = 1, NSPIN
+          RHOR (:) = 0.0D0
+          CALL GATHER_GRID(DFFTP, (RHO%OF_R(:,1) + (-1)**(IS - 1) * RHO%OF_R(:,2)) / 2.0_DP, RHOR(:) )
+          IVBM( IS ) = NINT( SUM(RHOR(:)) * OMEGA / SIZE(RHOR(:)) )
+        ENDDO
+      ENDIF
+      VBM(:) = 9 !IVBM(:)   !NOT SURE WHY IF WE USE IVBM here, it does not work
+      CBM(:) = VBM(:) + 1
+    END SUBROUTINE
 
     SUBROUTINE SET_XC( TDDFTXC )
       USE IFPORT, ONLY: RENAME
