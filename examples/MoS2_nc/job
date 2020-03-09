@@ -1,0 +1,17 @@
+#!/bin/bash
+#PBS -l nodes=node011:ppn=16
+#PBS -l walltime=0:30:00
+#PBS -N mos2 
+#PBS -V
+#PBS -q mpi 
+#PBS -m abe
+##PBS -M your email address
+
+QEROOT=/storage/data2/PROJ/BEE/duy/q-e
+bindir=$QEROOT/bin
+
+# Run QE to get data
+mpirun -machinefile $PBS_NODEFILE -np $NPROCS $bindir/pw.x < scf.inp > scf.dat
+
+#Run bee
+mpirun -machinefile $PBS_NODEFILE -np $NPROCS  bee < bee.inp > bee.dat

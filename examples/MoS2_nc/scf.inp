@@ -1,0 +1,67 @@
+&CONTROL
+! .control.settings
+calculation               = 'scf',
+restart_mode              = 'from_scratch',
+prefix                    = 'pwscf',
+pseudo_dir                = './',
+
+! .control.io
+outdir                    = './tmp/',
+verbosity                 = 'low',
+disk_io                   = 'high',
+wf_collect                = .true.,
+
+! .control.ion_relax
+tprnfor                   = .true.,
+tstress                   = .false.,
+forc_conv_thr             = 0.000139,
+etot_conv_thr             = 7.35e-05,
+nstep                     = 200,
+/
+
+&SYSTEM
+! .system.structure
+ibrav                     = 0,
+a                         = 1.0,
+nat                       = 3,
+ntyp                      = 2,
+
+! .system.ecut
+ecutwfc                   = 50,
+ecutrho                   = 300,
+
+! .system.occupations 
+occupations               = 'smearing',
+smearing                  = 'gaussian',
+degauss                   = 0.0073498618,
+
+! .system.additional_keywords
+tot_charge                = 0,
+/
+
+&ELECTRONS
+! .electrons
+diagonalization           = 'david',
+conv_thr                  = 1e-08,
+electron_maxstep          = 200,
+mixing_mode               = 'plain',
+mixing_beta               = 0.7,
+/
+
+! .atomic_species
+ATOMIC_SPECIES
+   Mo  95.9500 Mo.pbe-n-nc.UPF
+    S  32.0600 S.pbe-n-nc.UPF
+
+ATOMIC_POSITIONS  crystal 
+ Mo     0.66666666666666     0.33333333333334     0.50000000000000   1   1   1
+  S     0.33333333333334     0.66666666666666     0.42195783951623   1   1   1
+  S     0.33333333333334     0.66666666666666     0.57804216048377   1   1   1
+CELL_PARAMETERS alat
+    3.18221759782000     0.00000000000000     0.00000000000000
+   -1.59110879891000     2.75588128008201     0.00000000000000
+    0.00000000000000     0.00000000000000    20.00000000000000
+
+! .kpoints
+K_POINTS automatic   ! .kpoints.type 
+   9    9    1   0   0   0 ! .kpoints.mesh and .kpoints.smesh

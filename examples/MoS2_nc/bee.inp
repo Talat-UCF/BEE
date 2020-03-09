@@ -1,0 +1,8 @@
+&inputbee
+TDDFTXC = 'PBE',   ! Functional for TDDFT (not working at this moment), manually edit .xml file for now
+NVB = 1,           ! Number of Valence    bands to include in FKQ
+NCB = 1,           ! Number of Conduction bands to include in FKQ
+QE = .True.,       ! True: wave function is from QE outdir/prefix.save
+OUTDIR = './tmp',
+PREFIX = 'pwscf'
+/
