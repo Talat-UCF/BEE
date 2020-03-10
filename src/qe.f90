@@ -202,14 +202,14 @@ MODULE QE_INTERFACE
       !    WRITE(STDOUT, *), IR, V%OF_R( IR, 1 )
       !  ENDDO
       !ENDIF
-      fileout = 'VXC.xsf'
-      CALL WRITE_XSF( V%OF_R(:,1), fileout )
+      !fileout = 'VXC.xsf'
+      !CALL WRITE_XSF( V%OF_R(:,1), fileout )
 
       IF (IONODE) WRITE( STDOUT, '(/5X,"CALCULATE FXC KERNEL")' )
       CALL CAL_FXC( DRHO )
       IF (IONODE) WRITE( STDOUT, '(/5X,"CALCULATE FXC KERNEL. DONE")' )
-      fileout = 'FXC.xsf'
-      CALL WRITE_XSF( FXC(:,1), fileout )
+      !fileout = 'FXC.xsf'
+      !CALL WRITE_XSF( FXC(:,1), fileout )
 
 
       CALL STOP_CLOCK( 'READ_QE' )
@@ -417,8 +417,6 @@ MODULE QE_INTERFACE
       RHO_OF_G = RHO%OF_G 
       RHO_OF_R = RHO%OF_R
       V_OF_R   = V%OF_R 
-
-      DRHO = 0.00001
 
       RHO%OF_R = RHO_OF_R + DRHO
       CALL RHO_R2G ( dfftp, RHO%OF_R, RHO%OF_G )

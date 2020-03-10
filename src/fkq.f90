@@ -42,7 +42,7 @@ MODULE FKQ
       USE WVFCT, ONLY : NBND, WG, ET, NPW
       USE LSDA_MOD,  ONLY: NSPIN, ISK, LSDA
       USE IO_FILES, ONLY : NWORDWFC, IUNWFC
-      USE QE_INTERFACE,  ONLY : CAL_PSIC, VBM, CBM, FXC 
+      USE QE_INTERFACE,  ONLY : CAL_PSIC, VBM, CBM, FXC, WRITE_XSF 
 
       INTEGER, INTENT(IN)            :: NVB, NCB 
       ! NVB: number of valence bands included
@@ -54,8 +54,12 @@ MODULE FKQ
       COMPLEX(DP) :: FKQ_
       ! FKQ: k1, k2, vb, cb. This would allow multibands calculation. Also for
       ! spin polarized case, 1/2 k-point is spin up the others are spin donw
-
+      !CHARACTER( len=200) :: FILEOUT
       CALL START_CLOCK( 'FKQ' )
+
+      !fileout = 'FXC2.xsf'
+      !CALL WRITE_XSF( FXC(:,1), fileout )
+
   
       IF (IONODE) THEN
         WRITE( STDOUT, '(/5X,"CALCULATING FKQ" )' )

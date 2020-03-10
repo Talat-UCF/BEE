@@ -11,7 +11,7 @@ MODULE INPUT
 
   CONTAINS
 
-    SUBROUTINE DEFAULT_VALUES( TDDFTXC, NVB, NCB, WFC_PATH, QE, OUTDIR, PREFIX )
+    SUBROUTINE DEFAULT_VALUES( TDDFTXC, NVB, NCB, WFC_PATH, QE, OUTDIR, PREFIX, DRHO )
     ! This subroutine set default value   
     ! NVB, NCB: number of valence and conduction bands  
     ! TDDFTXC: Kernel: PBE, LDA...
