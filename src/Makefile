@@ -7,7 +7,7 @@ FC=mpif90
 FLAG=
 
 
-SOURCE=  kind.o constants.o mp.o info.o io.o input.o qe.o fkq.o exciton.o main.o 
+SOURCE=  kinds.o constants.o mp.o art.o info.o io.o input.o qe.o fkq.o exciton.o main.o 
 IOTKLIB=$(QEROOT)/iotk/src/libiotk.a
 IOTKINC=-I$(QEROOT)/iotk/src/
 
