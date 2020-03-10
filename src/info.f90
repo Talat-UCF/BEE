@@ -238,30 +238,25 @@ CONTAINS
          &I5," nodes")' ) nnode
 !#endif
     IF ( nimage > 1 ) THEN
-        WRITE( stdout, '(5X,"path-images division is disabled in the current version")' )
-        nimage = 1
+        CALL errore ('parallel_info', "path-images division is disabled in the current version", nimage)
         WRITE( stdout, '(5X,"path-images division:  nimage    = ",I7)' ) nimage
     ENDIF
     IF ( npool > 1 ) THEN
-        WRITE( STDOUT, '(5X,"k-point parallelzation is disabled in the current version")' )
-        npool = 1
+        CALL errore ('parallel_info', "k-point parallelzation is disabled in the current version", npool)
         WRITE( stdout, '(5X,"K-points division:     npool     = ",I7)' ) npool
     ENDIF
     IF ( nbgrp > 1 ) THEN
-        WRITE( STDOUT, '(5X,"band groups division is disabled in the current version")' )
-        nbgrp = 1
+        CALL errore ('parallel_info', "band groups division is disabled in the current version", nbgrp)
         WRITE( stdout, '(5X,"band groups division:  nbgrp     = ",I7)' ) nbgrp
     ENDIF
     IF ( nproc_bgrp > 1 ) WRITE( stdout, &
          '(5X,"R & G space division:  proc/nbgrp/npool/nimage = ",I7)' ) nproc_bgrp
     IF ( nyfft > 1 ) THEN
-        WRITE( stdout, '(5X,"wavefunctions fft division is disabled in current version")' ) 
-        nyfft = 1
+        CALL errore ('parallel_info', "wavefunctions fft division is disabled in current version", nyfft)
         WRITE( stdout, '(5X,"wavefunctions fft division:  Y-proc x Z-proc = ",2I7)' ) nyfft, nproc_bgrp / nyfft
     ENDIF
     IF ( ntask_groups > 1 ) THEN
-        WRITE( STDOUT, '(5X,"wavefunctions fft division is disabled in the current version")' )
-        ntask_groups = 1
+        CALL errore ('parallel_info', "wavefunctions fft division:  task group distribution is disabled in the current version", ntask_groups )
         WRITE( stdout, '(5X,"wavefunctions fft division:  task group distribution",/,34X,"#TG    x Z-proc = ",2I7)' ) &
          ntask_groups, nproc_bgrp / ntask_groups
     ENDIF
