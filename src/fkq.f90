@@ -42,7 +42,7 @@ MODULE FKQ
       USE WVFCT, ONLY : NBND, WG, ET, NPW
       USE LSDA_MOD,  ONLY: NSPIN, ISK, LSDA
       USE IO_FILES, ONLY : NWORDWFC, IUNWFC
-      USE QE_INTERFACE,  ONLY : CAL_PSIC, VBM, CBM 
+      USE QE_INTERFACE,  ONLY : CAL_PSIC, VBM, CBM, FXC 
 
       INTEGER, INTENT(IN)            :: NVB, NCB 
       ! NVB: number of valence bands included
@@ -166,7 +166,7 @@ MODULE FKQ
                 FKQ_ =  (0._DP,0._DP)
                 !IF (IONODE) WRITE(STDOUT, '(5X, 6I4)' ) IK1, IK2, IVB, IVB - ( VBM( IS1 ) - NVB ), ICB, ICB - CBM( IS2 ) + 1 
                 DO IR = 1, DFFTP%NNR
-                  FKQ_ = FKQ_ + CONJG( PSIC_K1C(IR) ) * PSIC_K1V(IR) * V%OF_R(IR, IS1) + PSIC_K2C( IR ) * CONJG( PSIC_K2V(IR) )
+                  FKQ_ = FKQ_ + CONJG( PSIC_K1C(IR) ) * PSIC_K1V(IR) * FXC(IR, IS1) * PSIC_K2C( IR ) * CONJG( PSIC_K2V(IR) )
                 ENDDO
                 FKQ( IK1, IK2, IVB - ( VBM( IS1 ) - NVB ), ICB - CBM( IS2 ) + 1 ) = FKQ_
               ENDDO
@@ -181,6 +181,8 @@ MODULE FKQ
       DEALLOCATE( PSIC_K2C )
       DEALLOCATE( VBWFN_R )
       DEALLOCATE( CBWFN_R )
+
+      FKQ = FKQ * OMEGA / ( DFFTP%NR1X * DFFTP%NR2X * DFFTP%NR3X )
 
       IF (IONODE) WRITE( STDOUT, '(10X,"MPI_SUM FKQ")' )
       CALL MP_SUM( FKQ, WORLD_COMM )
