@@ -8,8 +8,9 @@ MODULE QE_INTERFACE
   SAVE
 
   INTEGER :: VBM(2), CBM(2)
+  REAL( DP ), ALLOCATABLE :: FXC( :, : ) 
   ! Indices for VBM and CBM
-  PUBLIC :: VBM, CBM, READ_QE, CAL_PSIC
+  PUBLIC :: VBM, CBM, READ_QE, CAL_PSIC, FXC
  
   INTERFACE READ_QE
     MODULE PROCEDURE READ_QE
@@ -17,7 +18,7 @@ MODULE QE_INTERFACE
 
   CONTAINS
 
-    SUBROUTINE READ_QE( OUTDIR, TDDFTXC ) !NR, NV, NC )
+    SUBROUTINE READ_QE( OUTDIR, TDDFTXC, DRHO ) !NR, NV, NC )
       USE FFT_BASE,  ONLY : DFFTP
       USE FFT_INTERFACES, ONLY : INVFFT
 
@@ -51,6 +52,7 @@ MODULE QE_INTERFACE
       !INTEGER, INTENT(IN)            :: NR(3), NV, NC
       CHARACTER(LEN=250), INTENT(IN) :: OUTDIR
       CHARACTER(LEN=250), INTENT(IN) :: TDDFTXC
+      REAL( DP ), INTENT( IN )       :: DRHO
       !
       CHARACTER(LEN=256), EXTERNAL :: TRIMCHECK
       !
@@ -200,6 +202,15 @@ MODULE QE_INTERFACE
       !    WRITE(STDOUT, *), IR, V%OF_R( IR, 1 )
       !  ENDDO
       !ENDIF
+      fileout = 'VXC.xsf'
+      CALL WRITE_XSF( V%OF_R(:,1), fileout )
+
+      IF (IONODE) WRITE( STDOUT, '(/5X,"CALCULATE FXC KERNEL")' )
+      CALL CAL_FXC( DRHO )
+      IF (IONODE) WRITE( STDOUT, '(/5X,"CALCULATE FXC KERNEL. DONE")' )
+      fileout = 'FXC.xsf'
+      CALL WRITE_XSF( FXC(:,1), fileout )
+
 
       CALL STOP_CLOCK( 'READ_QE' )
 
@@ -371,5 +382,72 @@ MODULE QE_INTERFACE
     SUBROUTINE CAL_XC( )
       IF (IONODE) WRITE( STDOUT, '(/5X,"NO NEED TO CALL THIS, USE SET_XC")' ) 
     END SUBROUTINE
+
+    SUBROUTINE CAL_FXC( DRHO )
+      ! For now, this subroutine calculates Fxc, numerically. There could be a
+      ! way in QE to do this (will figure out if any). We are doing numerically
+      ! for making the method universal with many different functional.
+      ! 
+      ! We use symmetric difference quotient method. 
+      ! Fxc( n ) = dV%of_r( n )/dn
+      !          = ( V%of_r( n + dn ) - V%of_r( n - dn ) ) / ( 2dn )
+      ! Where dn is a small value of charge density. It can be defined by user
+      USE FFT_BASE,  ONLY : DFFTP
+      USE FFT_INTERFACES, ONLY : INVFFT
+      USE SCF,       ONLY : RHO, V, RHO_CORE, RHOG_CORE
+      !USE SCF,       ONLY : CREATE_SCF_TYPE, DESTROY_SCF_TYPE
+      USE FFT_RHO,              ONLY : RHO_G2R, RHO_R2G
+      USE gvect,           ONLY : ngm
+      USE lsda_mod,        ONLY : nspin
+
+      REAL(DP), INTENT( IN)    :: DRHO
+      COMPLEX(DP), ALLOCATABLE :: RHO_OF_G( :, : )
+      REAL(DP),    ALLOCATABLE :: RHO_OF_R( :, : ), V_OF_R( :, : )
+      
+      REAL(DP) :: ehart, etxc, vtxc, eth, etotefield, charge
+      !CHARACTER(len=200) :: FILEOUT
+
+      CALL START_CLOCK( 'CAL_FXC' )
+      ALLOCATE( RHO_OF_G( ngm,nspin ) )
+      ALLOCATE( RHO_OF_R( dfftp%nnr,nspin ) )
+      ALLOCATE( V_OF_R  ( dfftp%nnr,nspin ) )
+      ALLOCATE( FXC     ( dfftp%nnr,nspin ) )
+      
+      ! Save original data
+      RHO_OF_G = RHO%OF_G 
+      RHO_OF_R = RHO%OF_R
+      V_OF_R   = V%OF_R 
+
+      DRHO = 0.00001
+
+      RHO%OF_R = RHO_OF_R + DRHO
+      CALL RHO_R2G ( dfftp, RHO%OF_R, RHO%OF_G )
+      CALL v_of_rho( rho, rho_core, rhog_core, &
+           ehart, etxc, vtxc, eth, etotefield, charge, v )
+      FXC = V%OF_R
+      !fileout = 'VXC+.xsf'     
+      !CALL WRITE_XSF( V%OF_R(:,1), fileout )
+
+      RHO%OF_R = RHO_OF_R - DRHO
+      CALL RHO_R2G ( dfftp, RHO%OF_R, RHO%OF_G )
+      CALL v_of_rho( rho, rho_core, rhog_core, &
+           ehart, etxc, vtxc, eth, etotefield, charge, v )
+      FXC = ( FXC - V%OF_R ) / ( 2 * DRHO )
+      !fileout = 'VXC-.xsf'
+      !CALL WRITE_XSF( V%OF_R(:,1), fileout )
+
+      !Restore back original rho and v
+      RHO%OF_G = RHO_OF_G
+      RHO%OF_R = RHO_OF_R 
+      V%OF_R   = V_OF_R
+      
+      DEALLOCATE( RHO_OF_G ) 
+      DEALLOCATE( RHO_OF_R ) 
+      DEALLOCATE( V_OF_R ) 
+
+      CALL STOP_CLOCK( 'CAL_FXC' )
+
+    END SUBROUTINE
+
 
 END MODULE

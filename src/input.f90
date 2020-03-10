@@ -20,11 +20,13 @@ MODULE INPUT
       CHARACTER(len=250), INTENT(OUT) :: TDDFTXC
       CHARACTER(len=250), INTENT(OUT) :: WFC_PATH, OUTDIR, PREFIX
       LOGICAL                         :: QE
+      REAL( DP )                      :: DRHO
       INTEGER :: IOS   
 
       TDDFTXC = 'LDA'
       NVB = 1
       NCB = 1
+      DRHO = 0.00001
       WFC_PATH='./tmp/pwscf.qe2bee'
       QE  = .True.
       OUTDIR = './'

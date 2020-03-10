@@ -48,8 +48,9 @@ PROGRAM BEE
  
   INTEGER                  :: IERR 
   REAL(DP), ALLOCATABLE    :: RHOR(:)
+  REAL(DP)                 :: DRHO
 
-  NAMELIST / inputbee / TDDFTXC, NVB, NCB, WFC_PATH, QE, OUTDIR, PREFIX 
+  NAMELIST / inputbee / TDDFTXC, NVB, NCB, WFC_PATH, QE, OUTDIR, PREFIX, DRHO 
 
 
   !CALL MP_INIT( )
@@ -76,7 +77,7 @@ PROGRAM BEE
   ! CALL QE interface if QE = .True.
   ! This would read data from QE outdir, then calculate charge density (N) and
   ! return the following: KPTS, EBANDS, OCC, NGK, GGRID...
-  IF ( QE ) CALL READ_QE( OUTDIR, TDDFTXC ) !, NR, NV, NC )
+  IF ( QE ) CALL READ_QE( OUTDIR, TDDFTXC, DRHO ) !, NR, NV, NC )
 
   CALL FKQ_LOCAL( NVB, NCB )
 
@@ -137,6 +138,7 @@ PROGRAM BEE
   CALL PRINT_CLOCK( 'fft_scatt_xy' )
   CALL PRINT_CLOCK( 'fft_scatt_yz' )
   CALL PRINT_CLOCK( 'CAL_PSIC' )
+  CALL PRINT_CLOCK( 'CAL_FXC' )
   CALL PRINT_CLOCK( 'FKQ' )
   CALL  ENVIRONMENT_END( 'BEE' )
   CALL MP_GLOBAL_END( )
