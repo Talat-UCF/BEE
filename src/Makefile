@@ -15,7 +15,7 @@ INPUTFROMFILEOBJ=#$(QEROOT)/Modules/inpfile.o #$(QEROOT)/Modules/fft_base.o
 
 FFTINC=-I$(QEROOT)/FFTXlib
 SCFINC=-I$(QEROOT)/PW/src
-QEMODINC=-I$(QEROOT)/Modules -I$(QEROOT)/UtilXlib -I$(QEROOT)/include -I$(QEROOT)/FoX/finclude -I$(QEROOT)/S3DE/iotk/include/ -I/shared/intel/composer_xe_2011_sp1.10.319/mkl/include
+QEMODINC=-I$(QEROOT)/Modules -I$(QEROOT)/UtilXlib -I$(QEROOT)/include -I$(QEROOT)/FoX/finclude -I$(QEROOT)/S3DE/iotk/include/ -I$(MKLROOT)/include
 
 INC= $(IOTKINC) $(FFTINC) $(SCFINC) $(QEMODINC) 
 OBJ= $(INPUTFROMFILEOBJ)
