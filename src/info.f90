@@ -172,11 +172,15 @@ CONTAINS
          TRIM(code_version), cdate, ctime
     WRITE( stdout, '(5X,"" )' )
     !
-    WRITE( stdout, '(/5X,"Main Message of the code here, with citiation to theory" )' )
-    WRITE( stdout, '(5X,"Main Message of the code here, with citiation to theory" )' )
-    WRITE( stdout, '(5X,"Main Message of the code here, with citiation to theory" )' )
-    WRITE( stdout, '(5X,"Main Message of the code here, with citiation to theory" )' )
-    WRITE( stdout, '(5X,"Main Message of the code here, with citiation to theory" )' )
+    WRITE( STDOUT, '(5X,"Binding Energies of Excitations (BEE) is a massive parallel program [1]",& 
+                    &/5X,"for calculating binding energies of exited states (exciton [2]",& 
+                    &/5X,"bi-exciton, and trion [3]) from the density-matrix approach of",& 
+                    &/5X,"time-dependence density functional theory [4].",&
+                    &/9X,"[1] TO BE PUBLISHED (2020).",&
+                    &/9X,"[2] V. Turkowski, A. Leonardo, C.A. Ullrich, Phys. Rev. B 79, 233201 (2009).",&
+                    &/9X,"[3] A. Ramirez-Torres, V. Turkowski, and T.S. Rahman, Phys. Rev. B 90, 085419 (2014).",&
+                    &/9X,"[4] V. Turkowski, C.A. Ullrich, Phys. Rev. B 77, 075204 (2008).")' ) 
+
     !
     WRITE( stdout, '(/5X,"This program uses many libraries and uses some codes",&
          &/5X,"from the open-source Quantum ESPRESSO suite", &
@@ -242,7 +246,7 @@ CONTAINS
         WRITE( stdout, '(5X,"path-images division:  nimage    = ",I7)' ) nimage
     ENDIF
     IF ( npool > 1 ) THEN
-        CALL errore ('parallel_info', "k-point parallelzation is disabled in the current version", npool)
+        CALL errore ('parallel_info', "k-point parallelzation is disabled in the current version, but will be available in future", npool)
         WRITE( stdout, '(5X,"K-points division:     npool     = ",I7)' ) npool
     ENDIF
     IF ( nbgrp > 1 ) THEN
@@ -250,7 +254,7 @@ CONTAINS
         WRITE( stdout, '(5X,"band groups division:  nbgrp     = ",I7)' ) nbgrp
     ENDIF
     IF ( nproc_bgrp > 1 ) WRITE( stdout, &
-         '(5X,"R & G space division:  proc/nbgrp/npool/nimage = ",I7)' ) nproc_bgrp
+         '(5X,"R & G space division:  nproc/npool = ",I7)' ) nproc_bgrp
     IF ( nyfft > 1 ) THEN
         CALL errore ('parallel_info', "wavefunctions fft division is disabled in current version", nyfft)
         WRITE( stdout, '(5X,"wavefunctions fft division:  Y-proc x Z-proc = ",2I7)' ) nyfft, nproc_bgrp / nyfft
