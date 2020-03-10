@@ -164,13 +164,13 @@ CONTAINS
     CHARACTER(LEN=*), INTENT(IN) :: code_version
     CHARACTER(LEN=9)  :: cdate, ctime
 
+    CALL SHOW_ART( )
+    !
     CALL date_and_tim( cdate, ctime )
     !
     WRITE( stdout, '(/5X,"Program ",A," starts on ",A9," at ",A9)' ) &
          TRIM(code_version), cdate, ctime
     WRITE( stdout, '(5X,"" )' )
-    !
-    CALL SHOW_ART( )
     !
     WRITE( stdout, '(/5X,"Main Message of the code here, with citiation to theory" )' )
     WRITE( stdout, '(5X,"Main Message of the code here, with citiation to theory" )' )
