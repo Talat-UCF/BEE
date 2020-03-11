@@ -3,6 +3,7 @@ MODULE FKQ
   USE KINDS, ONLY: DP
   USE io_global, ONLY : stdout, ionode, ionode_id
   USE io_files,  ONLY : psfile, pseudo_dir, prefix, tmp_dir, xmlfile, iunpun
+  USE IOTK_MODULE
 
   IMPLICIT NONE
   SAVE
@@ -55,7 +56,8 @@ MODULE FKQ
       COMPLEX(DP) :: FKQ_
       ! FKQ: k1, k2, vb, cb. This would allow multibands calculation. Also for
       ! spin polarized case, 1/2 k-point is spin up the others are spin donw
-      !CHARACTER( len=200) :: FILEOUT
+      CHARACTER( len=200) :: FILEOUT
+
       CALL START_CLOCK( 'FKQ' )
 
       !fileout = 'FXC2.xsf'
@@ -79,9 +81,9 @@ MODULE FKQ
         IVBS( IS ) = VBM( IS ) - NVB + 1
         IVBE( IS ) = VBM( IS )
         ICBS( IS ) = CBM( IS )
-        ICBE( IS ) = CBM( IS ) + NVB - 1
+        ICBE( IS ) = CBM( IS ) + NCB - 1
       ENDDO
-
+      IF (IONODE) WRITE( STDOUT, * ) IVBS, IVBE, ICBS, ICBE
       ! Calculate realspace wfc needed. For all kpoints, and ib = VBM - NVB + 1
       ! to VBM, and CBM to CBM + NCB - 1
       ! Index for band start from 1 to NVB and 1 to NCB to avoild probelm when
@@ -93,12 +95,12 @@ MODULE FKQ
         IS = ISK( IK )
         DO IB = IVBS( IS ), IVBE( IS )
           CALL CAL_PSIC( IK, IB )    
-          VBWFN_R( IK, IB - ( VBM( IS ) - NVB ), : ) = PSIC( : )
+          VBWFN_R( IK, IB - ( VBM( IS ) - NVB ), : ) = PSIC( : ) / SQRT( OMEGA )
         ENDDO
 
         DO IB = ICBS( IS ), ICBE( IS )
           CALL CAL_PSIC( IK, IB )
-          CBWFN_R( IK, IB - CBM( IS ) + 1, : ) = PSIC( : )
+          CBWFN_R( IK, IB - CBM( IS ) + 1, : ) = PSIC( : ) / SQRT( OMEGA )
         ENDDO
       ENDDO
       IF (IONODE) WRITE(STDOUT, '(10X,"CALCULATE REALSPACE WFN NEED: DONE")' )
@@ -110,8 +112,8 @@ MODULE FKQ
      !    WRITE(STDOUT, *), IR, PSIC( IR )
      !  ENDDO
      !ENDIF
-
-
+     
+      
       ALLOCATE( PSIC_K1V( DFFTP%NNR ) )
       ALLOCATE( PSIC_K1C( DFFTP%NNR ) )
       ALLOCATE( PSIC_K2V( DFFTP%NNR ) )
@@ -126,8 +128,8 @@ MODULE FKQ
           !IF (IONODE) WRITE(STDOUT, '(5X,"CALCULATING ", I4, I4)' ) IK1, IK2
           IS2 = ISK( IK2 )
           IF ( IS1 == IS2 ) THEN
-            DO IVB = VBM( IS1 ) - NVB + 1, VBM( IS1 )
-              DO ICB = CBM( IS2 ), CBM( IS2 ) + NVB - 1
+            DO IVB = IVBS( IS1 ), IVBE( IS1 ) !VBM( IS1 ) - NVB + 1, VBM( IS1 )
+              DO ICB = ICBS( IS2 ), ICBE( IS2 ) !CBM( IS2 ), CBM( IS2 ) + NVB - 1
 
                 IF (IONODE) WRITE(STDOUT, '(10X, 6I4)' ) IK1, IK2, IVB, IVB - ( VBM( IS1 ) - NVB ), ICB, ICB - CBM( IS2 ) + 1 
 
@@ -138,7 +140,7 @@ MODULE FKQ
                 !IF (IONODE) THEN
                 !  WRITE( STDOUT, *) 'PSIC( IK1, IVB) ', IK1, IVB
                 !  DO IR = 1, 5 !DFFTP%NNR
-                !   WRITE(STDOUT, *), IR, PSIC( IR ), PSIC_K1V( IR )
+                !   WRITE(STDOUT, *), IR, PSIC_K1V( IR )
                 !  ENDDO
                 !ENDIF
                 !CALL CAL_PSIC( IK1, ICB )
@@ -148,7 +150,7 @@ MODULE FKQ
                 !IF (IONODE) THEN
                 !  WRITE( STDOUT, *) 'PSIC( IK1, ICB) ', IK1, ICB
                 !  DO IR = 1, 5 !DFFTP%NNR
-                !   WRITE(STDOUT, *), IR, PSIC( IR ), PSIC_K1C( IR )
+                !   WRITE(STDOUT, *), IR, PSIC_K1C( IR )
                 !  ENDDO
                 !ENDIF
 
@@ -164,8 +166,8 @@ MODULE FKQ
                 !IF (IONODE) WRITE(STDOUT, * ) 'IR', 'PSIC_K1V', 'PSIC_K2V', 'PSIC_K1C', 'PSIC_K2C', 'V%OF_R'
  
                 !IF (IONODE) THEN
-                !DO IR = 1, 5 !DFFTP%NNR
-                !   WRITE( STDOUT, * )IR, PSIC_K1V( IR ), PSIC_K2V( IR ), PSIC_K1C( IR ), PSIC_K2C( IR ), V%OF_R(IR, IS1)
+                !DO IR = 1, DFFTP%NNR
+                !   WRITE( STDOUT, * )IR, PSIC_K1V( IR ), PSIC_K2V( IR ), PSIC_K1C( IR ), PSIC_K2C( IR ), FXC(IR, IS1)
                 !ENDDO
                 !ENDIF
                 FKQ_ =  (0._DP,0._DP)
@@ -192,8 +194,27 @@ MODULE FKQ
       IF (IONODE) WRITE( STDOUT, '(10X,"MPI_SUM FKQ")' )
       CALL MP_SUM( FKQ, WORLD_COMM )
       IF (IONODE) WRITE(STDOUT, '(5X,"FKQ DONE")' ) 
-      IF (IONODE) WRITE(STDOUT, '(/5X,"FKQ:")' ) 
-      IF (IONODE) WRITE(STDOUT, * ) FKQ
+      !IF (IONODE) WRITE(STDOUT, '(/5X,"FKQ:")' ) 
+      !IF (IONODE) WRITE(STDOUT, * ) FKQ
+      IF ( WRITE_FKQ ) THEN
+        IF (IONODE) WRITE(STDOUT, '(5X,"WRITING FKQ TO FKQ_REAL/IMAG.VB.CB.DAT FILES")' ) 
+        DO IVB = IVBS( IS1 ), IVBE( IS1 ) !VBM( IS1 ) - NVB + 1, VBM( IS1 )
+        DO ICB = ICBS( IS2 ), ICBE( IS2 ) !CBM( IS2 ), CBM( IDO IS = 1, NSPIN
+          FILEOUT = 'FKQ_REAL'//TRIM( IOTK_INDEX( IVB ) )//TRIM( IOTK_INDEX( ICB ) )//'.DAT'
+          IF (IONODE) THEN
+            OPEN( 1001, FILE = FILEOUT, STATUS = "UNKNOWN" )
+            WRITE( 1001, * ) ( REAL( FKQ( IR, IS, IVB - ( VBM( IS1 ) - NVB ), ICB - CBM( IS2 ) + 1 ) ), IR = 1, NKSTOT * NKSTOT ) 
+            CLOSE( 1001 )
+          ENDIF
+          FILEOUT = 'FKQ_IMAG'//TRIM( IOTK_INDEX( IVB  ) )//TRIM( IOTK_INDEX( ICB ) )//'.DAT'
+          IF (IONODE) THEN
+            OPEN( 1001, FILE = FILEOUT, STATUS = "UNKNOWN" )
+            WRITE( 1001, * ) ( AIMAG( FKQ( IR, IS, IVB - ( VBM( IS1 ) - NVB ), ICB - CBM( IS2 ) + 1 ) ), IR = 1, NKSTOT * NKSTOT )
+            CLOSE( 1001 )
+          ENDIF
+        ENDDO
+        ENDDO
+      ENDIF
 
       CALL STOP_CLOCK( 'FKQ' )
 

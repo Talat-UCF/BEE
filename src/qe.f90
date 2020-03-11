@@ -1,6 +1,7 @@
 MODULE QE_INTERFACE
 
   USE KINDS, ONLY: DP
+  USE CONSTANTS, ONLY : PI
   USE IOTK_MODULE
   USE io_global, ONLY : stdout, ionode, ionode_id
   USE io_files,  ONLY : psfile, pseudo_dir, prefix, tmp_dir, xmlfile, iunpun
@@ -194,14 +195,19 @@ MODULE QE_INTERFACE
       !  CALL CAL_PSIC( IK, IB )
       !ENDDO
 
-      !IF ( IONODE ) THEN
-      !  WRITE( STDOUT, * )"V%OF_R"
-      !  DO IR = 1, 5 !DFFTP%NNR 
-      !    WRITE(STDOUT, *), IR, V%OF_R( IR, 1 )
-      !  ENDDO
-      !ENDIF
-      !fileout = 'VXC.xsf'
-      !CALL WRITE_XSF( V%OF_R(:,1), fileout )
+      IF ( WRITE_VXC ) THEN
+        DO IS = 1, NSPIN
+          FILEOUT = 'VXC'//TRIM( IOTK_INDEX( IS ) )//'.xsf'
+          CALL WRITE_XSF( V%OF_R(:,IS), FILEOUT )
+        ENDDO 
+      ENDIF
+
+      IF ( WRITE_RHO ) THEN
+        DO IS = 1, NSPIN
+          FILEOUT = 'RHO'//TRIM( IOTK_INDEX( IS ) )//'.xsf'
+          CALL WRITE_XSF( RHO%OF_R(:,IS), FILEOUT )
+        ENDDO
+      ENDIF
 
       IF (IONODE) WRITE( STDOUT, '(/5X,"CALCULATE FXC KERNEL")' )
       CALL CAL_FXC( )
@@ -234,6 +240,8 @@ MODULE QE_INTERFACE
      CALL gather_grid (DFFTP, OUTDATA, DATA1D )
      ALLOCATE( DATA3D( dfftp%nr1x, dfftp%nr2x, dfftp%nr3x ) )
      DATA3D = RESHAPE( DATA1D, (/ dfftp%nr1x, dfftp%nr2x, dfftp%nr3x /) )
+     
+     IF( IONODE ) WRITE( STDOUT, * ) 'TOTAL', SUM( DATA3D ) * OMEGA / ( dfftp%nr1x * dfftp%nr2x * dfftp%nr3x ) 
      IF (IONODE) THEN
        OPEN( OUNIT, FILE = TRIM(FILEOUT), FORM ='FORMATTED',  STATUS="UNKNOWN" )
        CALL xsf_struct (alat, at, nat, tau, atm, ityp, ounit)
@@ -303,6 +311,7 @@ MODULE QE_INTERFACE
         !psic (dfftp%nl (igk_k (ig, ik))) = evc (ig, ib)
       ENDDO
       CALL invfft ('Rho', psic, dfftp)
+      CALL ISPSIC_NORM( IK, IB )
       !IF ( IONODE ) THEN
       ! WRITE( STDOUT, * )"TEST PSIC"
       ! WRITE( STDOUT, * ) IK, IB, IKS, npw
@@ -313,6 +322,47 @@ MODULE QE_INTERFACE
       CALL STOP_CLOCK( 'CAL_PSIC' )
 
     END SUBROUTINE 
+
+    SUBROUTINE ISPSIC_NORM( IK, IB )
+     USE fft_base,  ONLY : dfftp
+     USE scatter_mod,      ONLY : gather_grid
+
+     USE cell_base,  ONLY : at, bg, celldm, ibrav, alat, omega, tpiba, tpiba2
+     USE ions_base,  ONLY : nat, ityp, atm, ntyp => nsp, tau, zv
+     USE gvect,      ONLY : ngm, g, gcutm, gg, mill, ig_l2g, ngm_g, gstart
+     USE gvecs,      ONLY : gcutms, doublegrid, dual, ecuts, ngms
+     USE wavefunctions,  ONLY : evc, psic
+
+     INTEGER, INTENT( IN ) :: IK, IB
+     INTEGER :: I1, I2, I3, OUNIT, IR
+     !CHARACTER(LEN=200), INTENT(IN)  :: FILEOUT
+     REAL(DP), ALLOCATABLE :: DATA1D(:), DATA3D( :, :, : )
+     REAL(DP), ALLOCATABLE :: PSIC2( : )
+     !COMPLEX(DP), ALLOCATABLE :: OUTDATA( : )
+     ALLOCATE( PSIC2( dfftp%nnr ) )
+     DO IR = 1, DFFTP%NNR
+        PSIC2( IR ) = dble (PSIC(ir)) **2 + aimag ( PSIC(ir)) **2 !REAL(PSIC( IR ) * CONJG(PSIC( IR ) ))
+     ENDDO
+     ALLOCATE( DATA1D( dfftp%nr1x * dfftp%nr2x * dfftp%nr3x  ) )
+     DATA1D( : ) = 0.0D0
+     CALL gather_grid (DFFTP, PSIC2, DATA1D )
+     !ALLOCATE( DATA3D( dfftp%nr1x, dfftp%nr2x, dfftp%nr3x ) )
+     !DATA3D = RESHAPE( DATA1D, (/ dfftp%nr1x, dfftp%nr2x, dfftp%nr3x /) )
+
+     IF ( ABS( 1 - SUM( DATA1D ) / ( dfftp%nr1x * dfftp%nr2x * dfftp%nr3x ) ) > 1.0d-3 ) THEN
+       IF ( IONODE ) WRITE( STDOUT, '(10X,"WARNING: WAVE FUNCTION ik = ",I5," ib = ",I5," IS NOT NORMALIZED" )' )IK, IB
+       IF ( IONODE ) WRITE( STDOUT, '(18X,"EXPECTED 1.000 BUT GOT ",F12.4 )' ) SUM( DATA1D ) / ( dfftp%nr1x * dfftp%nr2x * dfftp%nr3x )
+     ENDIF
+     !IF (IONODE) THEN
+     !  OPEN( OUNIT, FILE = TRIM(FILEOUT), FORM ='FORMATTED',  STATUS="UNKNOWN" )
+     !  CALL xsf_struct (alat, at, nat, tau, atm, ityp, ounit)
+     !  CALL xsf_fast_datagrid_3d(DATA3D, dfftp%nr1, dfftp%nr2, dfftp%nr3, dfftp%nr1x, dfftp%nr2x,dfftp%nr3x, at, alat, ounit)
+     !  CLOSE( OUNIT )
+     !ENDIF
+     DEALLOCATE( DATA1D )
+     !DEALLOCATE( DATA3D )
+
+    END SUBROUTINE ISPSIC_NORM
 
     SUBROUTINE GET_VBM( )
       USE fft_base,  ONLY : dfftp
@@ -389,6 +439,8 @@ MODULE QE_INTERFACE
       ! We use symmetric difference quotient method. 
       ! Fxc( n ) = dV%of_r( n )/dn
       !          = ( V%of_r( n + dn ) - V%of_r( n - dn ) ) / ( 2dn )
+      ! Or
+      !          = ( V%of_r( n + dn ) - V%of_r( n ) ) / ( dn )
       ! Where dn is a small value of charge density. It can be defined by user
       USE FFT_BASE,  ONLY : DFFTP
       USE FFT_INTERFACES, ONLY : INVFFT
@@ -404,7 +456,7 @@ MODULE QE_INTERFACE
       REAL(DP),    ALLOCATABLE :: RHO_OF_R( :, : ), V_OF_R( :, : )
       
       REAL(DP) :: ehart, etxc, vtxc, eth, etotefield, charge
-      INTEGER  :: IS
+      INTEGER  :: IS, IR
       CHARACTER(LEN=200) :: FILEOUT
 
       CALL START_CLOCK( 'CAL_FXC' )
@@ -422,13 +474,19 @@ MODULE QE_INTERFACE
       CALL RHO_R2G ( dfftp, RHO%OF_R, RHO%OF_G )
       CALL v_of_rho( rho, rho_core, rhog_core, &
            ehart, etxc, vtxc, eth, etotefield, charge, v )
-      FXC = V%OF_R
+      !FXC = V%OF_R
+      FXC( :, : ) = 0.
+      DO IR = 1 , DFFTP%NNR
+        IF ( RHO_OF_R( IR, 1 ) > RHOIS0 ) THEN
+          FXC(IR,:) = ( V%OF_R(IR,:) - V_OF_R(IR, :) ) / DRHO
+        ENDIF
+      ENDDO
 
-      RHO%OF_R = RHO_OF_R - DRHO
-      CALL RHO_R2G ( dfftp, RHO%OF_R, RHO%OF_G )
-      CALL v_of_rho( rho, rho_core, rhog_core, &
-           ehart, etxc, vtxc, eth, etotefield, charge, v )
-      FXC = ( FXC - V%OF_R ) / ( 2 * DRHO )
+      !RHO%OF_R = RHO_OF_R - DRHO
+      !CALL RHO_R2G ( dfftp, RHO%OF_R, RHO%OF_G )
+      !CALL v_of_rho( rho, rho_core, rhog_core, &
+      !     ehart, etxc, vtxc, eth, etotefield, charge, v )
+      !FXC = ( FXC - V%OF_R ) / ( 2 * DRHO )
 
       IF ( WRITE_FXC ) THEN
          DO IS = 1, NSPIN
@@ -441,7 +499,22 @@ MODULE QE_INTERFACE
       RHO%OF_G = RHO_OF_G
       RHO%OF_R = RHO_OF_R 
       V%OF_R   = V_OF_R
-      
+
+      ! Calculate FXC analitically
+      IF ( TDDFTXC == 'LDA' ) THEN
+         FXC( :, : ) = 0.
+         DO IR = 1, DFFTP%NNR
+           IF ( RHO_OF_R( IR, 1 ) > RHOIS0 ) FXC( IR, 1 ) = -((9.0*PI)**(-1.0/3.0)) * RHO%OF_R( IR, 1 )**( -2.0/3.0 ) 
+         ENDDO
+         IF ( WRITE_FXC ) THEN
+         DO IS = 1, NSPIN
+           FILEOUT = 'FXC_ANAL_'//TRIM(IOTK_INDEX( IS ))//'.xsf'
+           CALL WRITE_XSF( FXC(:,IS), FILEOUT )
+         ENDDO
+         ENDIF
+
+      ENDIF
+            
       DEALLOCATE( RHO_OF_G ) 
       DEALLOCATE( RHO_OF_R ) 
       DEALLOCATE( V_OF_R ) 
