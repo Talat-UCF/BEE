@@ -13,7 +13,7 @@ MODULE FKQ
 
   CONTAINS
 
-    SUBROUTINE FKQ_LOCAL( NVB, NCB ) 
+    SUBROUTINE FKQ_LOCAL( ) 
       USE FFT_BASE,  ONLY : DFFTP
       USE FFT_INTERFACES, ONLY : INVFFT
 
@@ -43,8 +43,9 @@ MODULE FKQ
       USE LSDA_MOD,  ONLY: NSPIN, ISK, LSDA
       USE IO_FILES, ONLY : NWORDWFC, IUNWFC
       USE QE_INTERFACE,  ONLY : CAL_PSIC, VBM, CBM, FXC, WRITE_XSF 
+      USE INPUT
 
-      INTEGER, INTENT(IN)            :: NVB, NCB 
+      !INTEGER, INTENT(IN)            :: NVB, NCB 
       ! NVB: number of valence bands included
       ! NCB: number of conduction bands included
 

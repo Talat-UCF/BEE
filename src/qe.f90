@@ -1,6 +1,7 @@
 MODULE QE_INTERFACE
 
   USE KINDS, ONLY: DP
+  USE IOTK_MODULE
   USE io_global, ONLY : stdout, ionode, ionode_id
   USE io_files,  ONLY : psfile, pseudo_dir, prefix, tmp_dir, xmlfile, iunpun
 
@@ -18,7 +19,7 @@ MODULE QE_INTERFACE
 
   CONTAINS
 
-    SUBROUTINE READ_QE( OUTDIR, TDDFTXC, DRHO ) !NR, NV, NC )
+    SUBROUTINE READ_QE( ) !NR, NV, NC )
       USE FFT_BASE,  ONLY : DFFTP
       USE FFT_INTERFACES, ONLY : INVFFT
 
@@ -49,10 +50,7 @@ MODULE QE_INTERFACE
       USE IO_FILES, ONLY : NWORDWFC, IUNWFC
       USE LSDA_MOD,  ONLY: NSPIN, ISK, LSDA
 
-      !INTEGER, INTENT(IN)            :: NR(3), NV, NC
-      CHARACTER(LEN=250), INTENT(IN) :: OUTDIR
-      CHARACTER(LEN=250), INTENT(IN) :: TDDFTXC
-      REAL( DP ), INTENT( IN )       :: DRHO
+      USE INPUT 
       !
       CHARACTER(LEN=256), EXTERNAL :: TRIMCHECK
       !
@@ -73,7 +71,7 @@ MODULE QE_INTERFACE
       ! ... Broadcasting variables
       !
       tmp_dir = trimcheck( outdir )
-      IF (IONODE) CALL SET_XC( TDDFTXC )
+      IF (IONODE) CALL SET_XC( )
       CALL MP_BARRIER( WORLD_COMM )
       CALL mp_bcast( tmp_dir, ionode_id, world_comm )
       !CALL mp_bcast( prefix, ionode_id, world_comm )
@@ -206,7 +204,7 @@ MODULE QE_INTERFACE
       !CALL WRITE_XSF( V%OF_R(:,1), fileout )
 
       IF (IONODE) WRITE( STDOUT, '(/5X,"CALCULATE FXC KERNEL")' )
-      CALL CAL_FXC( DRHO )
+      CALL CAL_FXC( )
       IF (IONODE) WRITE( STDOUT, '(/5X,"CALCULATE FXC KERNEL. DONE")' )
       !fileout = 'FXC.xsf'
       !CALL WRITE_XSF( FXC(:,1), fileout )
@@ -352,11 +350,11 @@ MODULE QE_INTERFACE
       CBM(:) = VBM(:) + 1
     END SUBROUTINE
 
-    SUBROUTINE SET_XC( TDDFTXC )
+    SUBROUTINE SET_XC( )
       USE IFPORT, ONLY: RENAME
+      USE INPUT, ONLY : TDDFTXC
 
       INTEGER  :: STAT
-      CHARACTER(LEN=250), INTENT(IN) :: TDDFTXC
       CHARACTER :: LINE
       !STAT =  RENAME( trim(xmlfile()), trim(xmlfile())//"_org" )
       !IF ( STAT .NE. 0 ) THEN
@@ -383,7 +381,7 @@ MODULE QE_INTERFACE
       IF (IONODE) WRITE( STDOUT, '(/5X,"NO NEED TO CALL THIS, USE SET_XC")' ) 
     END SUBROUTINE
 
-    SUBROUTINE CAL_FXC( DRHO )
+    SUBROUTINE CAL_FXC( )
       ! For now, this subroutine calculates Fxc, numerically. There could be a
       ! way in QE to do this (will figure out if any). We are doing numerically
       ! for making the method universal with many different functional.
@@ -399,13 +397,15 @@ MODULE QE_INTERFACE
       USE FFT_RHO,              ONLY : RHO_G2R, RHO_R2G
       USE gvect,           ONLY : ngm
       USE lsda_mod,        ONLY : nspin
+      USE INPUT
 
-      REAL(DP), INTENT( IN)    :: DRHO
+      !REAL(DP), INTENT( IN)    :: DRHO
       COMPLEX(DP), ALLOCATABLE :: RHO_OF_G( :, : )
       REAL(DP),    ALLOCATABLE :: RHO_OF_R( :, : ), V_OF_R( :, : )
       
       REAL(DP) :: ehart, etxc, vtxc, eth, etotefield, charge
-      !CHARACTER(len=200) :: FILEOUT
+      INTEGER  :: IS
+      CHARACTER(LEN=200) :: FILEOUT
 
       CALL START_CLOCK( 'CAL_FXC' )
       ALLOCATE( RHO_OF_G( ngm,nspin ) )
@@ -423,16 +423,19 @@ MODULE QE_INTERFACE
       CALL v_of_rho( rho, rho_core, rhog_core, &
            ehart, etxc, vtxc, eth, etotefield, charge, v )
       FXC = V%OF_R
-      !fileout = 'VXC+.xsf'     
-      !CALL WRITE_XSF( V%OF_R(:,1), fileout )
 
       RHO%OF_R = RHO_OF_R - DRHO
       CALL RHO_R2G ( dfftp, RHO%OF_R, RHO%OF_G )
       CALL v_of_rho( rho, rho_core, rhog_core, &
            ehart, etxc, vtxc, eth, etotefield, charge, v )
       FXC = ( FXC - V%OF_R ) / ( 2 * DRHO )
-      !fileout = 'VXC-.xsf'
-      !CALL WRITE_XSF( V%OF_R(:,1), fileout )
+
+      IF ( WRITE_FXC ) THEN
+         DO IS = 1, NSPIN
+           FILEOUT = 'FXC'//TRIM(IOTK_INDEX( IS ))//'.xsf'
+           CALL WRITE_XSF( FXC(:,IS), FILEOUT )
+         ENDDO
+      ENDIF
 
       !Restore back original rho and v
       RHO%OF_G = RHO_OF_G
