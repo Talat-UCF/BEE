@@ -1,0 +1,15 @@
+! BEE input: dynamical xc kernel f_xc(omega) from a real-frequency Sigma.
+! Values are those of the original fxc.f90.
+&control
+  calculation = 'fxc'
+/
+&fxc
+  dos_file   = 'Ni_dos_qs'
+  n_orb = 5, n_eps = 263, skip_cols = 2
+  sigma_file = 'Sigma_total.out'
+  n_w   = 6000
+  mu = 0.202, mu0 = 0.0, delta = 0.1
+  a_sr = 1.0, a_si = 1.0            ! 0, 0 gives DFT+U
+  copy_to   = 5, 2                  ! original code: G(orb 5, down) = G(orb 3, down)
+  copy_from = 3, 2                  ! set copy_to = 0, 0 to switch this off
+/

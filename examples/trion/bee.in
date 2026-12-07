@@ -1,0 +1,21 @@
+! BEE input: trion binding energies (reference system, 217 k-points)
+! Reproduces the original eigenvalues_trion.f run (Eq0.ref).
+&control
+  calculation = 'trion'
+/
+&system
+  nk          = 217
+  ik_ref      = 217            ! hole (and second electron) at k-point 217
+  energy_file = 'energy'       ! Hartree
+  energy_unit = 'hartree'
+  weight_file = 'weight.dat'
+/
+&casida
+  kernel_file    = 'F_tr_kq_LR.dat'
+  epsilon        = 0.449
+  w_file         = 'W_kq.dat'
+  epsilon_ee     = 0.2
+  ee_spin_factor = 0.5
+  weighting      = 'column'
+  write_vectors  = .false.
+/

@@ -1,0 +1,23 @@
+! BEE input: exciton (static), with model absorption/emission spectra.
+! kernel_scale = 0 reproduces the original eigenvalues_new.f90 run
+! (non-interacting); set kernel_scale = 1 to switch the kernel on.
+&control
+  calculation = 'exciton'
+/
+&system
+  nk          = 217
+  ik_ref      = 217
+  energy_file = 'energy'
+  energy_unit = 'hartree'
+  weight_file = 'weight.dat'
+/
+&casida
+  kernel_file  = 'F_kq_Slater.dat'
+  kernel_scale = 0.0
+  epsilon      = 1.0
+  weighting    = 'column'
+  spectra      = .true.
+  oscillator   = 'legacy'
+  omega_min = 0.0, omega_step = 0.02, n_omega = 1001   ! eV
+  gamma2 = 0.01, temperature_em = 0.01, emission_scale = 5.0e-4
+/

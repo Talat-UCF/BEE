@@ -1,0 +1,19 @@
+! BEE input: Matsubara DMFT (IPT) for one correlated site.
+! Values are those of the original DMFT_MO_IPT_Matsubara_bulk_eps.f90.
+&control
+  calculation = 'dmft'
+/
+&dmft
+  dos_file       = 'Total_DOS.dat'
+  n_site = 57, n_orb = 9, n_eps = 2000, d_eps = 0.015
+  dos_column_map = 6, 7, 8, 9, 1, 2, 3, 4, 5   ! file column -> orbital (d first)
+  imp_site = 57, n_corr = 5                    ! 5 d orbitals of site 57
+  i_fermi  = 1454
+  temperature = 0.1, n_matsubara = 50
+  u_start = 4.0, u_step = 0.4875, n_u = 1, j_over_u = 0.25
+  alpha_u = 1.0, sigma_init = 0.1
+  mix = 0.32, mix_late = 0.2, mix_switch = 1500.0
+  tol_sigma = 0.1, tol_mu = 1.0e-6, max_iter = 1000
+  mu = 0.0, update_mu = .false., n_electrons = 133.525901850010
+  ipt_interpolation = .false.
+/

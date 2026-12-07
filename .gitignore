@@ -66,3 +66,29 @@ vcpkg_installed/
 # test output & cache
 Testing/
 .cache/
+
+# ---- BEE build products
+build/
+bin/
+*.x
+# ---- editor backups
+*~
+\#*\#
+.DS_Store
+# ---- outputs written by bee.x inside examples/ (keep inputs and *.ref)
+examples/*/bee.out
+examples/*/Eq0
+examples/*/vectors
+examples/*/absorption_0
+examples/*/emission_0
+examples/*/norm
+examples/*/dos_imp_*.dat
+examples/*/Sigma_*.dat
+examples/*/Gw_imp_*.dat
+examples/*/fxc_*
+# ---- LaTeX
+docs/*.aux
+docs/*.log
+docs/*.out
+docs/*.toc
+docs/*.pdf

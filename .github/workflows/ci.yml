@@ -1,0 +1,18 @@
+name: build-and-test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install gfortran, LAPACK and Open MPI
+        run: sudo apt-get update && sudo apt-get install -y gfortran liblapack-dev libopenmpi-dev openmpi-bin
+      - name: Build (serial) and run the regression test
+        run: make COMPILER=gnu MPI=no check
+      - name: Build (MPI)
+        run: make clean && make COMPILER=gnu MPI=yes

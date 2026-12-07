@@ -1,0 +1,49 @@
+!> BEE - Binding Energies and Excitations
+!>
+!> Usage:  bee.x [input_file]          (default input file: bee.in)
+!>         mpirun -np N bee.x bee.in
+!>
+!> Static properties : calculation = 'kernel', 'exciton', 'trion'
+!> Dynamics          : calculation = 'dmft', 'fxc'
+program bee
+   use bee_kinds
+   use bee_variables, only: calculation
+   use bee_parallel
+   use bee_input,     only: read_input
+   use bee_kernels,   only: run_kernels
+   use bee_casida,    only: run_casida
+   use bee_dmft,      only: run_dmft
+   use bee_fxc,       only: run_fxc
+   implicit none
+   character(len=256) :: fname
+   integer(i8) :: c0, c1, rate
+
+   call para_init()
+   call system_clock(c0, rate)
+
+   fname = 'bee.in'
+   if (command_argument_count() >= 1) call get_command_argument(1, fname)
+
+   if (ionode) then
+      write(stdout,'(a)') ' ================================================'
+      write(stdout,'(a)') '  BEE - Binding Energies and Excitations  v'//bee_version
+      write(stdout,'(a,i0,a)') '  running on ', nproc, ' MPI process(es)'
+      write(stdout,'(a)') '  input file: '//trim(fname)
+      write(stdout,'(a)') ' ================================================'
+   end if
+
+   call read_input(fname)
+
+   select case (calculation)
+   case ('kernel');  call run_kernels()
+   case ('exciton'); call run_casida(.false.)
+   case ('trion');   call run_casida(.true.)
+   case ('dmft');    call run_dmft()
+   case ('fxc');     call run_fxc()
+   end select
+
+   call system_clock(c1)
+   if (ionode) write(stdout,'(a,f12.2,a)') ' BEE finished, wall time ', &
+                    real(c1 - c0, dp)/real(rate, dp), ' s'
+   call para_end()
+end program bee
