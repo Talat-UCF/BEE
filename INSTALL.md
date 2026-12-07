@@ -1,0 +1,88 @@
+# Installing BEE
+
+## Requirements
+
+* A Fortran 2008 compiler: Intel `ifx` (oneAPI 2024 or newer) or GNU `gfortran` 9 or newer
+* LAPACK (Intel MKL, OpenBLAS or reference LAPACK/BLAS)
+* MPI (optional): Intel MPI 2021 or Open MPI / MPICH
+* GNU make 3.82 or newer
+
+## 1. Intel compilers and Intel MPI (recommended on the cluster)
+
+    module purge
+    module load intel/2024.2 impi/2021.15
+    which mpiifx ifx                  # both must be found
+    git clone https://github.com/<ORG>/BEE.git
+    cd BEE
+    make                              # mpiifx + MKL, optimised
+    make check                        # must print TEST PASSED
+
+The executable is `bin/bee.x`.
+
+Other Intel builds:
+
+    make MPI=no                       # serial, ifx
+    make BUILD=debug                  # -O0 -g -traceback -check all -fpe0
+    make clean
+
+If your Intel MPI has no `mpiifx`, use the classic wrapper with ifx:
+
+    make FC="mpiifort -fc=ifx"
+
+## 2. GNU compilers
+
+    sudo apt install gfortran liblapack-dev libopenmpi-dev openmpi-bin   # Debian/Ubuntu
+    make COMPILER=gnu                 # mpif90 (Open MPI or MPICH)
+    make COMPILER=gnu MPI=no          # serial gfortran
+    make COMPILER=gnu check
+
+To use another LAPACK, for example OpenBLAS:
+
+    make COMPILER=gnu LAPACK="-lopenblas"
+
+## 3. Make options
+
+| Variable   | Values              | Default   |
+|------------|---------------------|-----------|
+| `COMPILER` | `intel`, `gnu`      | `intel`   |
+| `MPI`      | `yes`, `no`         | `yes`     |
+| `BUILD`    | `release`, `debug`  | `release` |
+| `FC`       | any compiler        | chosen from `COMPILER` and `MPI` |
+| `FFLAGS`   | any flags           | chosen from `COMPILER` and `BUILD` |
+| `LAPACK`   | link line           | `-qmkl=sequential` (intel), `-llapack -lblas` (gnu) |
+
+## 4. Running
+
+    bin/bee.x bee.in > bee.out                  # serial
+    mpirun -np 8 bin/bee.x bee.in > bee.out     # MPI
+
+The input file name is the first argument (default `bee.in`). Data files
+are looked up relative to the directory where `bee.x` runs.
+
+What is parallel (MPI): the grid sums of `kernel`, the Matsubara and real
+frequency loops of `dmft` and `fxc`. The `exciton` and `trion` steps
+diagonalise an nk x nk matrix and run in serial (even under `mpirun`, only
+rank 0 writes).
+
+Example SLURM script:
+
+    #!/bin/bash
+    #SBATCH --job-name=bee
+    #SBATCH --nodes=1
+    #SBATCH --ntasks=32
+    #SBATCH --time=04:00:00
+    module purge
+    module load intel/2024.2 impi/2021.15
+    export OMP_NUM_THREADS=1
+    srun /path/to/BEE/bin/bee.x bee.in > bee.out
+
+## 5. Troubleshooting
+
+* `mpiifx: command not found`: load `impi/2021.15` after `intel/2024.2`,
+  or use `make FC="mpiifort -fc=ifx"`.
+* Undefined reference to `zheev_`: the LAPACK link line is missing; set
+  `LAPACK=...`.
+* Segmentation fault right at the start of `kernel` on large grids: the
+  Intel build already uses `-heap-arrays`; also try `ulimit -s unlimited`.
+* `make check` fails: run `make BUILD=debug check` and send
+  `examples/trion/bee.out` with the issue.
