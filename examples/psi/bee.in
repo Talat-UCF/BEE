@@ -1,0 +1,59 @@
+! BEE input: wavefunctions on the real-space grid from Quantum ESPRESSO.
+! First run the SCF with the CASINO writer switched on:
+!    mpirun pw.x -pw2casino < scf.in > scf.out
+! (k-point mesh, not K_POINTS gamma). It writes <outdir>/<prefix>.pwfn.data.
+&control
+  calculation = 'psi'
+/
+&kernel
+  pwfn_file = 'MoS2.pwfn.data'
+  psi_file  = 'psi_10_10_50.dat'
+  n1 = 10, n2 = 10, n3 = 50       ! grid along a1, a2, a3
+  nbnd_file = 10                  ! bands 1..10 per k-point (0 = all)
+  psi_phase = 'bloch'             ! full Bloch states (paper Eqs. 70-71);
+                                  ! 'legacy' + n_g_max = 2000 as wf_spin.f90
+  n_g_max   = 0                   ! 0 = all G-vectors of the file
+/
+BEE_EOF
+cat > examples/tddft/bee.in <<'BEE_EOF'
+! BEE input: real-time TDDFT, high harmonics (parameters of the original
+! BEE_TDDFT_model.f90: 1 valence + 1 conduction band, 39 k-points,
+! cos^2 pulse, 0.39 eV photons, 19 polarisation angles 0..90 deg).
+&control
+  calculation = 'tddft'
+/
+&system
+  nk = 39
+  weight_file = 'weights.dat'
+/
+&tddft
+  band_energy_file = 'energy_dft'   ! pw.x output blocks "k = ... bands (ev)"
+  energy_format    = 'qe'
+  nbnd_total = 100                  ! bands per k in energy and dipole files
+  band_min = 64, band_max = 65      ! window: valence 64, conduction 65
+  n_occ    = 64
+  dipole_file   = 'd.dat'
+  dipole_format = 'legacy'          ! k, j1, j2: three lines Dx, Dy, Dz
+  dipole_unit   = 'bohr'            ! atomic units (default)
+  gauge       = 'length'            ! E(t).D as in PRB 106, 235124;
+  dipole_kind = 'position'          ! 'velocity' + 'nabla': Eq. (7) form
+                                    ! 'legacy': i A.D of the original code
+  dipole_elements = 'offdiag'
+  velocity_file = ' '               ! "ik band vx vy vz" for J_intra
+  scissor  = 0.56                   ! eV added to the conduction bands
+                                    ! (experiment 2.02 - DFT 1.46)
+  t2       = 3.291                  ! fs (5 hbar/eV)
+  t_max    = 131.64                 ! fs (200 hbar/eV)
+  n_time   = 65536
+  propagator = 'rk4'
+  e_max  = 0.1, omega0 = 0.39       ! field (V/A), photon energy (eV)
+  envelope = 'cos2', tau = 6.930, t_center = 65.82   ! fs
+  pol_e1 = 0.0, 1.0, 0.0            ! E = E(t) [cos(phi) e1 + sin(phi) e2]
+  pol_e2 = 0.0, 0.0, 1.0
+  phi_min = 0.0, phi_max = 90.0, n_phi = 19
+  fxc_mode = 'none'                 ! 'adiabatic' or 'memory' need g_file
+  current  = 'trace'                ! J = dP/dt, P = sum_k w Tr[rho D]
+  fft_window = 'hann'
+  n_harmonics = 15
+  output_every = 16
+/

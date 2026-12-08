@@ -18,6 +18,7 @@ module bee_variables
    !> 'dmft'    : Matsubara DMFT with the IPT impurity solver
    !> 'fxc'     : dynamical xc kernel f_xc(omega) from a DMFT self-energy
    !> 'density' : n, |grad n|, lap n (and n(r,r')) from the wavefunctions
+   !> 'psi'     : psi_file on the real-space grid from QE's pwfn.data
    !> 'tddft'   : real-time density-matrix TDDFT (high harmonics)
    character(len=16) :: calculation = 'exciton'
    integer           :: verbosity   = 1       !< 0 quiet, 1 normal, 2 debug
@@ -67,6 +68,18 @@ module bee_variables
    integer  :: n_occ = 0               !< occupied bands in psi_file
    logical  :: write_nonloc = .false.  !< 'density' run: also n(r,r')
    integer  :: g_bands(2) = 0          !< band window of the G kernel
+   ! calculation = 'psi' (also uses psi_file, n1, n2, n3, nbnd_file)
+   !> formatted wavefunction file written by pw.x -pw2casino
+   character(len=len_path) :: pwfn_file = 'pwfn.data'
+   !> 'bloch'   : psi_nk(r) = Omega^(-1/2) sum_G c_nk(G) exp(i(k+G).r)
+   !> 'periodic': u_nk(r)   = Omega^(-1/2) sum_G c_nk(G) exp(iG.r)
+   !> 'legacy'  : Omega^(-1/2) sum_G c_nk(G) exp(-iG.r) = u_nk(-r)
+   !>             (the convention of the original wf_spin.f90)
+   character(len=16) :: psi_phase = 'bloch'
+   integer  :: n_g_max = 0             !< G-vectors used; 0 = all
+                                       !< (wf_spin.f90 used 2000)
+   integer  :: psi_spin = 1            !< spin channel of a spin-polarised run
+   logical  :: psi_normalize = .false. !< rescale to dV sum_r |psi|^2 = 1
 
    ! ============================================================ &casida
    character(len=len_path) :: kernel_file = 'F_tr_kq_LR.dat' !< e-h kernel
@@ -159,12 +172,17 @@ module bee_variables
    integer  :: band_max   = 0         !< last band of the window
    ! n_occ (see &kernel): bands 1..n_occ are occupied at t = 0
    character(len=len_path) :: dipole_file   = 'd.dat'
+   !> unit of dipole_file: 'bohr' (atomic units: position in bohr, nabla
+   !> and momentum in 1/bohr) or 'angstrom' (A and 1/A)
+   character(len=8)  :: dipole_unit = 'bohr'
    !> 'legacy': for k, j1, j2 = 1..nbnd_total three lines Dx, Dy, Dz
    !> 'list'  : lines "ik j1 j2 Dx Dy Dz" (only the pairs present)
    character(len=8)  :: dipole_format = 'legacy'
    !> 'length'  : H = E(t) . D, D Hermitian (PRB 106, 235124)
-   !> 'velocity': H = i A(t) . D, D = <l|grad|m> (Eq. 7 of the notes)
-   !> 'legacy'  : i A(t) . D with D(c,v) = conj(D(v,c)) (original code)
+   !> 'velocity': H = -i (hbar^2/m) A(t) . D, D = <l|grad|m>
+   !>             (A.p/m of Eq. 7 of the notes; A = -int E dt)
+   !> 'legacy'  : i A(t) . D with D(c,v) = conj(D(v,c)) and the file
+   !>             values as they are (original code)
    character(len=16) :: gauge = 'length'
    !> 'position': dipole/Berry-connection matrix (Hermitian), length gauge
    !> 'nabla'   : <l|grad|m> (anti-Hermitian), velocity gauge
@@ -174,13 +192,15 @@ module bee_variables
    !> 'vc': only valence-conduction pairs
    character(len=16) :: dipole_elements = 'offdiag'
    character(len=len_path) :: velocity_file = ' ' !< "ik band vx vy vz"
-   real(dp) :: coupling = 1.0_dp      !< prefactor of the field term
-   real(dp) :: scissor  = 0.0_dp      !< eV, added to conduction bands
+   real(dp) :: coupling = 1.0_dp      !< extra factor on the field term
+   !> eV, added to every conduction band (bands n_occ+1..band_max); it
+   !> opens the gap by this amount (negative values close it)
+   real(dp) :: scissor  = 0.0_dp
    real(dp) :: t2       = 3.291_dp    !< fs, dephasing of rho_lm (l /= m)
    real(dp) :: t_max    = 131.64_dp   !< fs
    integer  :: n_time   = 65536       !< time steps
    character(len=8) :: propagator = 'rk4'  !< 'rk4' or 'heun'
-   real(dp) :: e_max    = 0.1_dp      !< peak field
+   real(dp) :: e_max    = 0.1_dp      !< peak field (V/A)
    real(dp) :: omega0   = 0.39_dp     !< eV, carrier photon energy
    character(len=8) :: envelope = 'cos2'   !< 'cos2', 'gaussian', 'sech2'
    real(dp) :: tau      = 6.930_dp    !< fs, envelope width

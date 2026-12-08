@@ -88,6 +88,7 @@ examples/*/fxc_*
 examples/*/tddft_*.dat
 examples/density/*.dat
 examples/kernel/*.dat
+examples/psi/*.dat
 # ---- LaTeX
 docs/*.aux
 docs/*.log

@@ -11,14 +11,18 @@
 !>
 !> gauge = 'length'  : F = E(t), M = D . e with D the (Hermitian) dipole
 !>                     matrix (as in the PRB 106, 235124 paper)
-!> gauge = 'velocity': F = A(t), M = i D . e with D = <l|grad|m>
-!>                     (anti-Hermitian; Eq. 7 of the code notes)
+!> gauge = 'velocity': F = A(t), M = -i (hbar^2/m) D . e with
+!>                     D = <l|grad|m> (anti-Hermitian), i.e. the A.p/m term
+!>                     of Eq. 7 of the code notes
 !> gauge = 'legacy'  : F = A(t), M = i D . e with D(c,v) = conj(D(v,c)),
 !>                     as in BEE_TDDFT_model.f90 (M is not Hermitian)
 !> e is the field polarisation, Gamma(l,m) = 1/t2 for l /= m (dephasing).
 !> The equation contains Eqs. 10-15 of the notes as its (v,c), (c,c),
 !> (v,v) blocks and diagonal. Units: energies in eV, times in fs on input
-!> (hbar/eV internally); length gauge: E in V/A and D in A give eV.
+!> (hbar/eV internally), field in V/A, A = -int E dt in (V/A) hbar/eV;
+!> dipoles are converted from dipole_unit to A (position) or 1/A (nabla,
+!> momentum), so that E.D and (hbar^2/m) A.D are in eV. The legacy gauge
+!> uses the file values unchanged, as the original code did.
 !> Observables (Eqs. 16-19): conduction/valence occupations, intraband
 !> current J_intra = sum_k w sum_l v_l(k) (rho_ll - rho_ll(0)), interband
 !> current ('trace': dP/dt with P = sum_k w Tr'[rho D] in the length gauge,
@@ -37,6 +41,7 @@ module bee_tddft
    public :: run_tddft
 
    real(dp), parameter :: hbar_evfs = 0.6582119569_dp   !< hbar in eV fs
+   real(dp), parameter :: hb2m = 7.619964_dp            !< hbar^2/m_e, eV A^2
 
    integer  :: nb, nv, kfirst, klast, nmem
    real(dp) :: dt, f_ad
@@ -119,7 +124,8 @@ contains
          do n = 1, nk
             dk(:,:,n) = evec(1)*dip(:,:,1,n) + evec(2)*dip(:,:,2,n) &
                       + evec(3)*dip(:,:,3,n)
-            if (gauge /= 'length') dk(:,:,n) = zi*dk(:,:,n)
+            if (gauge == 'velocity') dk(:,:,n) = -zi*hb2m*dk(:,:,n)
+            if (gauge == 'legacy')   dk(:,:,n) = zi*dk(:,:,n)
          end do
 
          rho = zero
@@ -430,6 +436,8 @@ contains
    !>   'nabla'   : D = <l|grad|m>, anti-Hermitian (velocity gauge)
    !>   'momentum': file holds p = -i grad (Hermitian), D = i p
    !> gauge = 'legacy' always uses D(m,l) = conj(D(l,m)) (original code).
+   !> Values are then converted from dipole_unit to A or 1/A (not for
+   !> gauge = 'legacy').
    subroutine read_dipoles()
       complex(dp), allocatable :: raw(:,:,:,:)
       logical,     allocatable :: have(:,:,:)
@@ -495,6 +503,13 @@ contains
             end do
          end do
       end do
+      if (gauge /= 'legacy' .and. dipole_unit == 'bohr') then
+         if (dipole_kind == 'position') then
+            dip = dip*bohr_ang                 ! bohr -> A
+         else
+            dip = dip/bohr_ang                 ! 1/bohr -> 1/A
+         end if
+      end if
       if (ionode .and. gauge == 'legacy') write(stdout,'(a)') ' WARNING: '// &
          'gauge = ''legacy'' makes i A.D non-Hermitian (Tr rho not conserved)'
    contains

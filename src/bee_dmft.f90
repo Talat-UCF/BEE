@@ -1,4 +1,3 @@
-!> @file bee_dmft.f90
 !> calculation = 'dmft'  (dynamics, part 1)
 !>
 !> Single-site DMFT on the Matsubara axis for one correlated site of a

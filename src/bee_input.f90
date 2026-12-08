@@ -17,7 +17,8 @@ module bee_input
                       kernels, pair_type, xc_form, n1, n2, n3, nbnd_file,  &
                       iv, ic, a1, a2, a3, n_min, alpha_lr, minimum_image,  &
                       image_shells, density_source, n_occ, write_nonloc,   &
-                      g_bands
+                      g_bands, pwfn_file, psi_phase, n_g_max, psi_spin,    &
+                      psi_normalize
    namelist /casida/  kernel_file, corr_file, w_file, kernel_scale,       &
                       epsilon, x_corr, epsilon_ee, ee_spin_factor,         &
                       exciton_energy, weighting, herm_tol, write_vectors,  &
@@ -35,8 +36,9 @@ module bee_input
                       write_orbital
    namelist /tddft/   band_energy_file, energy_format, nbnd_total,        &
                       band_min, band_max, n_occ, dipole_file,              &
-                      dipole_format, gauge, dipole_kind, dipole_elements,  &
-                      velocity_file, coupling, scissor, t2, t_max, n_time, &
+                      dipole_format, dipole_unit, gauge, dipole_kind,      &
+                      dipole_elements, velocity_file, coupling, scissor,   &
+                      t2, t_max, n_time,                                   &
                       propagator, e_max, omega0, envelope, tau, t_center,  &
                       pol_e1, pol_e2, phi_min, phi_max, n_phi, fxc_mode,   &
                       g_file, fxc_file, fxc_static, fxc_shift, n_memory,   &
@@ -180,6 +182,14 @@ contains
             if (nbnd_file == 0) nbnd_file = max(iv, ic, g_bands(2))
             call require(nbnd_file >= g_bands(2), 'nbnd_file < g_bands(2)')
          end if
+      case ('psi')
+         call keyword(psi_phase, 'psi_phase', &
+              [character(8) :: 'bloch', 'periodic', 'legacy'])
+         call require(n1 > 0 .and. n2 > 0 .and. n3 > 0, &
+                      '&kernel n1, n2, n3 must be > 0')
+         call require(n_g_max >= 0 .and. nbnd_file >= 0, &
+                      'n_g_max and nbnd_file must be >= 0')
+         call require(psi_spin == 1 .or. psi_spin == 2, 'psi_spin must be 1 or 2')
       case ('exciton', 'trion')
          if (to_lower(adjustl(weighting)) == 'column') weighting = 'legacy'
          call keyword(weighting, 'weighting', &
@@ -224,6 +234,7 @@ contains
          call require(output_every >= 1, 'output_every must be >= 1')
          call keyword(energy_format, 'energy_format', [character(8) :: 'qe', 'table'])
          call keyword(dipole_format, 'dipole_format', [character(8) :: 'legacy', 'list'])
+         call keyword(dipole_unit, 'dipole_unit', [character(8) :: 'bohr', 'angstrom'])
          call keyword(gauge, 'gauge', [character(8) :: 'length', 'velocity', 'legacy'])
          call keyword(dipole_kind, 'dipole_kind', &
               [character(8) :: 'position', 'nabla', 'momentum'])
@@ -255,6 +266,8 @@ contains
       select case (calculation)
       case ('kernel', 'density')
          write(stdout, nml=system); write(stdout, nml=kernel)
+      case ('psi')
+         write(stdout, nml=kernel)
       case ('exciton', 'trion')
          write(stdout, nml=system); write(stdout, nml=casida)
       case ('dmft')

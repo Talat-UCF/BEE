@@ -18,6 +18,7 @@ One executable, `bee.x`. The `calculation` keyword selects the task:
 
 | `calculation` | Type     | What it does |
 |---------------|----------|--------------|
+| `psi`         | static   | Real-space wavefunctions psi_nk(r) on the grid from the plane-wave coefficients written by `pw.x -pw2casino` (exact on the grid), plus band energies and k-points. |
 | `density`     | static   | Ground-state density n(r), \|grad n\|, lap n and the two-point density \|gamma(r,r')\|^2 on the real-space grid, from the occupied QE wavefunctions. |
 | `kernel`      | static   | Electron-hole kernel matrices F(k,q) from the QE wavefunctions: `local`, `LDA`, `GEA`, `PW91`, `PBE` (exchange), `corr` (PW92 correlation), long-range `LR` (f = -alpha/q^2), `Slater` (PGG exchange), the trion electron-electron term `W`, and the TDDFT interaction tensor `G`. Pairs are fixed-hole (`trion`) or vertical (`exciton`). |
 | `exciton`     | static   | Two-particle (Casida, Tamm-Dancoff) eigenproblem on the k-mesh with exact treatment of the k-point weights. Exciton energies, eigenvectors, model absorption and emission spectra. |
@@ -28,7 +29,7 @@ One executable, `bee.x`. The `calculation` keyword selects the task:
 
 Typical workflows:
 
-    static : QE (pw.x) -> psi on grid -> bee.x density -> bee.x kernel -> bee.x exciton | trion
+    static : QE (pw.x -pw2casino) -> bee.x psi -> bee.x density -> bee.x kernel -> bee.x exciton | trion
     DMFT   : QE projected DOS -> bee.x dmft -> real-frequency Sigma -> bee.x fxc
     HHG    : QE energies + dipoles [-> bee.x kernel (G) + bee.x fxc] -> bee.x tddft
 
@@ -49,10 +50,11 @@ in `src/bee_tddft.f90`).
 | `energy_file`  | DFT conduction-band energies eps_c(k), one per k-point (Hartree or eV) | extracted from the QE data directory (`pw.x`) |
 | `energy_v_file` (optional) | valence-band energies eps_v(k) | extracted from the QE data directory |
 | `weight_file`  | `kx ky kz w(k)` (weights sum to 2, spin) | QE output |
-| `psi_file`     | psi_nk(r) on the real-space grid, loops k, band, i1, i2, i3 | **reconstructed** from the QE plane-wave coefficients by a separate script (to be added) |
+| `pwfn_file`    | plane-wave coefficients, G-vectors, k-points, eigenvalues (`prefix.pwfn.data`) | `pw.x -pw2casino < scf.in` (use a k-point mesh, not `K_POINTS gamma`) |
+| `psi_file`     | psi_nk(r) on the real-space grid, loops k, band, i1, i2, i3 | **reconstructed** by BEE from `pwfn_file` (`calculation = 'psi'`) |
 | `density_file`, `density_nonloc_file` | n, \|grad n\|, lap n; \|gamma(r,r')\|^2 | computed by BEE (`calculation = 'density'`) |
 | `band_energy_file` (tddft) | all band energies, `pw.x` output blocks or a table (eV) | QE output |
-| `dipole_file` (tddft) | dipole matrix elements D_lm(k) | from the QE wavefunctions |
+| `dipole_file` (tddft) | dipole matrix elements D_lm(k) for all band pairs and k-points, atomic units (`dipole_unit`) | from the QE wavefunctions |
 | `dos_file` (dmft, fxc) | orbital- and spin-projected DOS | QE `projwfc.x` |
 | `sigma_file` (fxc) | real-frequency self-energy | DMFT + analytic continuation |
 
@@ -89,11 +91,11 @@ comments. Example (`examples/trion/bee.in`):
 |------------|----------------------------|---------------|
 | `&control` | all                        | `calculation`, `verbosity` |
 | `&system`  | density, kernel, exciton, trion, tddft | `nk`, `ik_ref`, `energy_file`, `energy_v_file`, `energy_unit`, `weight_file` |
-| `&kernel`  | density, kernel            | `psi_file`, `kernels`, `pair_type`, `xc_form`, `n1 n2 n3`, `nbnd_file`, `iv`, `ic`, `a1 a2 a3` (bohr), `alpha_lr`, `minimum_image`, `image_shells`, `density_source`, `n_occ`, `write_nonloc`, `g_bands` |
+| `&kernel`  | psi, density, kernel       | `psi_file`, `kernels`, `pair_type`, `xc_form`, `n1 n2 n3`, `nbnd_file`, `iv`, `ic`, `a1 a2 a3` (bohr), `alpha_lr`, `minimum_image`, `image_shells`, `density_source`, `n_occ`, `write_nonloc`, `g_bands`, `pwfn_file`, `psi_phase`, `n_g_max`, `psi_spin`, `psi_normalize` |
 | `&casida`  | exciton, trion             | `kernel_file`, `kernel_scale`, `epsilon`, `corr_file`, `x_corr`, `w_file`, `epsilon_ee`, `ee_spin_factor`, `exciton_energy`, `weighting`, `spectra`, `oscillator`, `lineshape`, `broadening`, `omega_*` |
 | `&dmft`    | dmft                       | `dos_file`, `n_site`, `n_orb`, `n_eps`, `d_eps`, `dos_column_map`, `imp_site`, `n_corr`, `temperature`, `n_matsubara`, `u_start`, `u_step`, `n_u`, `j_over_u`, `mix`, `tol_sigma`, `update_mu`, `n_electrons` |
 | `&fxc`     | fxc                        | `dos_file`, `n_orb`, `n_eps`, `skip_cols`, `sigma_file`, `n_w`, `mu`, `mu0`, `delta`, `a_sr`, `a_si`, `bubble_range`, `write_orbital` |
-| `&tddft`   | tddft                      | `band_energy_file`, `nbnd_total`, `band_min`, `band_max`, `n_occ`, `dipole_file`, `gauge`, `dipole_kind`, `scissor`, `t2`, `t_max`, `n_time`, `e_max`, `omega0`, `envelope`, `tau`, `t_center`, `pol_e1`, `pol_e2`, `n_phi`, `fxc_mode`, `g_file`, `fxc_file` |
+| `&tddft`   | tddft                      | `band_energy_file`, `nbnd_total`, `band_min`, `band_max`, `n_occ`, `dipole_file`, `dipole_unit`, `gauge`, `dipole_kind`, `scissor`, `t2`, `t_max`, `n_time`, `e_max`, `omega0`, `envelope`, `tau`, `t_center`, `pol_e1`, `pol_e2`, `n_phi`, `fxc_mode`, `g_file`, `fxc_file` |
 
 Every keyword, its default and its meaning are listed in
 `src/bee_variables.f90`. A run with `verbosity = 2` prints all parameters.
@@ -108,17 +110,17 @@ Ready-to-edit inputs for each calculation are in `examples/`.
 | `oscillator`, `lineshape` | `'weighted'`, `'lorentzian'` | `'legacy'`, `'legacy'` |
 | `bubble_range` (fxc) | `'full'`: Eq. (10) of JPCM 29, 455601 | `'positive'` |
 | `gauge` (tddft) | `'length'` (E.D, Hermitian) | `'legacy'` (i A.D) |
+| `psi_phase` (psi) | `'bloch'`: full Bloch states, all G-vectors | `'legacy'` with `n_g_max = 2000` |
+| `scissor` (tddft) | input, eV added to the conduction bands (0.56 in the example) | fixed in the code |
 
-The legacy options exist only to reproduce published numbers. With the
-exact weighting the reference trion data has no state below E(k_ref);
-the -0.11 eV bound state of the original code comes from the weighting.
-See `docs/bee_subroutines.tex`, section "Changes with respect to the
-original codes".
+The legacy options reproduce the numbers of the original codes. The
+equations behind every option are in `docs/bee_subroutines.tex`.
 
 ## Output files
 
 | calculation | Files |
 |-------------|-------|
+| psi     | `psi_file`, `pwfn_bands.dat` (band energies in eV, one line per k-point), `pwfn_kpoints.dat` |
 | density | `density.dat` (n, \|grad n\|, lap n), `density_nonloc.dat` |
 | kernel  | `F_tr_kq_<name>.dat` or `F_kq_<name>.dat`, `W_kq.dat`: lines `i j (re,im)`; `G_kp.dat`: `k p l m a b (re,im)` |
 | exciton, trion | `Eq0` (state, energy in eV relative to E(k_ref); negative = bound), `vectors`, `absorption_0`, `emission_0` |

@@ -5,6 +5,10 @@
 !> depends on QE file layouts is kept in this module, so that a future
 !> direct reader (e.g. of the QE XML/HDF5 output) only changes this file.
 !>
+!> pwfn_to_psi converts the formatted file prefix.pwfn.data written by
+!> "pw.x -pw2casino" (plane-wave coefficients, G-vectors, k-points and
+!> band energies) into psi_file (calculation = 'psi').
+!>
 !> Files read here (layout as in the original BEE codes):
 !>   energy_file   E(k) of the transition / conduction band, one per line
 !>   weight_file   "kx ky kz w(k)" per k-point (QE k-point weights)
@@ -12,12 +16,12 @@
 !>                 loops: k (outer), band, i1, i2, i3 (inner), "(re,im)"
 !>   density_file  "n  |grad n|  lap n" on the same grid (i1, i2, i3)
 !>   density_nonloc_file  n(r,r') for every pair of grid points
-!> Which of these come straight from QE and which are reconstructed by
-!> separate scripts is listed in README.md ("Quantum ESPRESSO interface").
+!> Which of these come straight from QE and which BEE reconstructs is
+!> listed in README.md ("Quantum ESPRESSO interface").
 module bee_qe
    use bee_kinds
    use bee_parallel, only: bee_error, ionode, para_bcast
-   use bee_io,       only: open_old, to_lower
+   use bee_io,       only: open_old, open_new, to_lower
    implicit none
    private
 
@@ -32,7 +36,8 @@ module bee_qe
 
    public :: read_energies, read_weights, grid_setup, grid_index, &
              grid_distance, grid_image_distance, read_psi_bands,    &
-             read_density, read_density_nonloc, reciprocal_vectors
+             read_density, read_density_nonloc, reciprocal_vectors, &
+             pwfn_to_psi
 
 contains
 
@@ -214,5 +219,187 @@ contains
       end if
       call para_bcast(rho_nl)
    end subroutine read_density_nonloc
+
+   !> calculation = 'psi': real-space wavefunctions from QE.
+   !> Reads the formatted prefix.pwfn.data of "pw.x -pw2casino"
+   !> (lattice vectors in bohr, G-vectors and k-points in 1/bohr including
+   !> 2 pi, eigenvalues in Hartree, coefficients c_nk(G) normalised to 1)
+   !> and writes, for every k-point and bands 1..nbnd_out,
+   !>   'bloch'   : psi_nk(r) = Omega^(-1/2) sum_G c_nk(G) exp(i(k+G).r)
+   !>   'periodic': u_nk(r)   = Omega^(-1/2) sum_G c_nk(G) exp(iG.r)
+   !>   'legacy'  : Omega^(-1/2) sum_G c_nk(G) exp(-iG.r)  (wf_spin.f90)
+   !> at r = (i1/n1) a1 + (i2/n2) a2 + (i3/n3) a3, i = 1..n, in the order
+   !> read by read_psi_bands. With G = sum_j m_j b_j (integer m_j),
+   !> exp(iG.r) = exp(2 pi i sum_j m_j i_j/n_j) depends on m_j mod n_j only,
+   !> so the coefficients are folded onto an n1 x n2 x n3 box and summed by
+   !> three one-dimensional discrete Fourier transforms: the values on the
+   !> grid are exact (no interpolation). Also writes pwfn_bands.dat (one
+   !> line per k-point, all band energies in eV: energy_format = 'table'
+   !> of the tddft run) and pwfn_kpoints.dat (kx ky kz in 1/bohr).
+   subroutine pwfn_to_psi(pwfn, psi_out, n1, n2, n3, phase, ng_max, spin, &
+                          nbnd_out, normalize)
+      character(len=*), intent(in) :: pwfn, psi_out, phase
+      integer,          intent(in) :: n1, n2, n3, ng_max, spin, nbnd_out
+      logical,          intent(in) :: normalize
+      real(dp),    allocatable :: gv(:,:), e(:)
+      integer,     allocatable :: mill(:,:)
+      complex(dp), allocatable :: c(:), box(:,:,:), psi(:,:,:), e1(:,:), &
+                                  e2(:,:), e3(:,:), t(:,:,:), ph(:,:,:)
+      type(qe_grid) :: g
+      real(dp) :: a(3,3), kv(3), x(3), vol, nrm, nmin, nmax
+      integer  :: u, uo, ub, uk, ng, nkf, ik, is, ib, ig, i1, i2, i3, j, &
+                  nup, ndn, nsp, nb, ngu, sgn, kk, jb, ios
+      character(len=12) :: c1, c2
+      if (.not. ionode) return
+      u = open_old(pwfn)
+      call find_line(u, 'primitive lattice vectors')
+      do j = 1, 3
+         read(u, *) a(:,j)
+      end do
+      call grid_setup(n1, n2, n3, a(:,1), a(:,2), a(:,3), g)
+      vol = g%volume
+      call find_line(u, 'number of g-vectors')
+      read(u, *) ng
+      if (ng <= 0) call bee_error('pwfn_to_psi', 'no G-vectors in '// &
+         trim(pwfn)//' (blip format is not supported; run pw2casino with'// &
+         ' plane waves)')
+      read(u, '(a)')
+      allocate(gv(3,ng), mill(3,ng), c(ng))
+      do ig = 1, ng
+         read(u, *) gv(:,ig)
+         do j = 1, 3
+            x(j) = dot_product(a(:,j), gv(:,ig))/(2.0_dp*pi)
+         end do
+         mill(:,ig) = nint(x)
+         if (maxval(abs(x - mill(:,ig))) > 1.0e-4_dp) call bee_error( &
+            'pwfn_to_psi', 'G-vectors are not reciprocal-lattice vectors')
+      end do
+      ngu = ng
+      if (ng_max > 0) ngu = min(ng, ng_max)
+      call find_line(u, 'number of k-points')
+      read(u, *) nkf
+      write(stdout,'(a,i0,a,i0,a,i0,a,f14.6)') ' pwfn: ', nkf, ' k-points, ', &
+         ng, ' G-vectors (', ngu, ' used), cell volume (bohr^3) =', vol
+      write(stdout,'(a)') ' lattice vectors for &kernel (bohr):'
+      write(stdout,'(a,3es24.15)') '  a1 = ', a(:,1)
+      write(stdout,'(a,3es24.15)') '  a2 = ', a(:,2)
+      write(stdout,'(a,3es24.15)') '  a3 = ', a(:,3)
+
+      ! 1-D transforms E_j(p, i) = exp(2 pi i p i/n_j), p = 0..n_j-1
+      call dft_matrix(n1, e1); call dft_matrix(n2, e2); call dft_matrix(n3, e3)
+      sgn = 1
+      if (phase == 'legacy') sgn = -1
+      allocate(box(0:n1-1,0:n2-1,0:n3-1), psi(n3,n2,n1), t(0:n1-1,0:n2-1,n3), &
+               ph(n3,n2,n1))
+      uo = open_new(psi_out)
+      ub = open_new('pwfn_bands.dat')
+      uk = open_new('pwfn_kpoints.dat')
+      nmin = huge(1.0_dp); nmax = 0.0_dp
+      do ik = 1, nkf
+         call find_line(u, 'k-point #')
+         read(u, *) kk, nup, ndn, kv
+         nsp = 1
+         if (ndn > 0) nsp = 2
+         if (spin > nsp) call bee_error('pwfn_to_psi', 'psi_spin = 2 but '// &
+                                        'the run is not spin polarised')
+         nb = nup
+         if (nbnd_out > 0) nb = nbnd_out
+         if (nb > nup) call bee_error('pwfn_to_psi', 'nbnd_file is larger '// &
+                                      'than the number of bands in '//trim(pwfn))
+         if (allocated(e)) deallocate(e)
+         allocate(e(nup))
+         write(uk,'(3es24.15)') kv
+         ! Bloch factor exp(ik.r) on the grid
+         ph = (1.0_dp, 0.0_dp)
+         if (phase == 'bloch') then
+            do i1 = 1, n1
+               do i2 = 1, n2
+                  do i3 = 1, n3
+                     x = matmul(g%avec, [real(i1,dp)/n1, real(i2,dp)/n2, real(i3,dp)/n3])
+                     ph(i3,i2,i1) = exp(zi*dot_product(kv, x))
+                  end do
+               end do
+            end do
+         end if
+         do is = 1, nsp
+            do ib = 1, nup
+               call find_line(u, 'band, spin, eigenvalue')
+               read(u, *) jb, j, e(ib)
+               call find_line(u, 'eigenvectors coefficients')
+               do ig = 1, ng
+                  read(u, *, iostat=ios) c(ig)
+                  if (ios /= 0) call bee_error('pwfn_to_psi', 'bad coefficient'// &
+                                               ' line in '//trim(pwfn))
+               end do
+               if (is /= spin .or. ib > nb) cycle
+               box = zero
+               do ig = 1, ngu
+                  i1 = modulo(sgn*mill(1,ig), n1)
+                  i2 = modulo(sgn*mill(2,ig), n2)
+                  i3 = modulo(sgn*mill(3,ig), n3)
+                  box(i1,i2,i3) = box(i1,i2,i3) + c(ig)
+               end do
+               ! sum over p3, then p2, then p1
+               do i2 = 0, n2 - 1
+                  t(:,i2,:) = matmul(box(:,i2,:), e3)
+               end do
+               do i3 = 1, n3
+                  t(:,:,i3) = matmul(t(:,:,i3), e2)
+               end do
+               do i3 = 1, n3
+                  do i2 = 1, n2
+                     psi(i3,i2,:) = matmul(t(:,i2-1,i3), e1)
+                  end do
+               end do
+               psi = ph*psi/sqrt(vol)
+               nrm = g%dv*sum(abs(psi)**2)
+               nmin = min(nmin, nrm); nmax = max(nmax, nrm)
+               if (normalize) psi = psi/sqrt(nrm)
+               do i1 = 1, n1
+                  do i2 = 1, n2
+                     do i3 = 1, n3
+                        write(uo,'("(",es24.15e3,",",es24.15e3,")")') &
+                           real(psi(i3,i2,i1)), aimag(psi(i3,i2,i1))
+                     end do
+                  end do
+               end do
+            end do
+            if (is == spin) write(ub,'(10000f16.8)') hartree_ev*e
+         end do
+      end do
+      close(uk); close(ub); close(uo); close(u)
+      write(c1,'(i0)') nkf; write(c2,'(i0)') nb
+      write(stdout,'(a)') ' written '//trim(psi_out)//' ('//trim(c1)// &
+         ' k-points x '//trim(c2)//' bands), pwfn_bands.dat, pwfn_kpoints.dat'
+      write(stdout,'(a,2f12.6)') ' grid norm dV sum |psi|^2: min, max =', nmin, nmax
+      if (normalize) write(stdout,'(a)') ' (states rescaled to norm 1)'
+   contains
+      subroutine dft_matrix(n, m)
+         integer,                  intent(in)  :: n
+         complex(dp), allocatable, intent(out) :: m(:,:)
+         integer :: p, i
+         allocate(m(0:n-1, n))
+         do i = 1, n
+            do p = 0, n - 1
+               m(p,i) = exp(zi*2.0_dp*pi*real(mod(p*i, n), dp)/real(n, dp))
+            end do
+         end do
+      end subroutine dft_matrix
+   end subroutine pwfn_to_psi
+
+   !> Advance unit u to just after the next line containing key
+   !> (case-insensitive).
+   subroutine find_line(u, key)
+      integer,          intent(in) :: u
+      character(len=*), intent(in) :: key
+      character(len=512) :: line
+      integer :: ios
+      do
+         read(u, '(a)', iostat=ios) line
+         if (ios /= 0) call bee_error('pwfn_to_psi', 'line "'//key// &
+                                      '" not found')
+         if (index(to_lower(line), key) > 0) return
+      end do
+   end subroutine find_line
 
 end module bee_qe
