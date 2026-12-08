@@ -33,6 +33,7 @@ module bee_variables
    character(len=len_path) :: energy_v_file = ' '
    character(len=8)        :: energy_unit = 'hartree'    !< 'hartree' or 'ev'
    character(len=len_path) :: weight_file = 'weight.dat' !< kx ky kz w(k)
+   character(len=20) :: force_unit = 'force_exciton'
 
    ! ============================================================ &kernel
    character(len=len_path) :: psi_file            = 'psi.dat'
