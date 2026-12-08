@@ -9,40 +9,44 @@
 \newcommand{\br}{\mathbf r}
 \newcommand{\bk}{\mathbf k}
 \newcommand{\bq}{\mathbf q}
+\newcommand{\bp}{\mathbf p}
 
 \title{BEE: Binding Energies and Excitations\\[4pt]
 \large Physics and numerics of the modules and subroutines}
-\author{TTTT research group, University of Central Florida}
-\date{Version 1.0.0}
+\author{Talat S. Rahman research group, University of Central Florida}
+\date{Version 1.1.0}
 
 \begin{document}
+\sloppy
 \maketitle
 \tableofcontents
 
 %======================================================================
 \section{Overview}
-BEE is one program, \code{bee.x}, made of twelve Fortran modules.
+BEE is one program, \code{bee.x}, made of fifteen Fortran modules.
 The keyword \code{calculation} chooses the task:
 \begin{center}
 \begin{tabular}{lll}
 \toprule
 \code{calculation} & type & module \\
 \midrule
-\code{kernel}  & static   & \code{bee\_kernels} (+ \code{bee\_xc}, \code{bee\_qe}) \\
+\code{density} & static   & \code{bee\_density} \\
+\code{kernel}  & static   & \code{bee\_kernels} (+ \code{bee\_xc}, \code{bee\_density}) \\
 \code{exciton} & static   & \code{bee\_casida} \\
 \code{trion}   & static   & \code{bee\_casida} \\
 \code{dmft}    & dynamics & \code{bee\_dmft} \\
 \code{fxc}     & dynamics & \code{bee\_fxc} \\
+\code{tddft}   & dynamics & \code{bee\_tddft} (+ \code{bee\_fft}) \\
 \bottomrule
 \end{tabular}
 \end{center}
-Hartree atomic units are used inside \code{kernel}, \code{exciton} and
-\code{trion}. Energies are printed in eV with
+Hartree atomic units are used in \code{density}, \code{kernel},
+\code{exciton} and \code{trion}; energies are printed in eV with
 $1\,\mathrm{Ha}=2\times13.605698$\,eV, the value of the original codes.
-\code{dmft} and \code{fxc} work in the energy unit of the DOS file (eV).
-
-Text in \guess{red} marks interpretations that the authors still have to
-confirm.
+\code{dmft}, \code{fxc} and \code{tddft} work in eV (times in
+$\hbar/\mathrm{eV}=0.6582$\,fs inside \code{tddft}).
+Text in \guess{red} marks points that the authors still have to confirm.
+The references are listed at the end.
 
 %======================================================================
 \section{Plane-wave basis and the Quantum ESPRESSO interface}
@@ -51,44 +55,54 @@ The formalism assumes Bloch states from a plane-wave calculation,
 \psi_{n\bk}(\br)=\frac{1}{\sqrt{\Omega}}\sum_{\mathbf G}
 C_{n\bk}(\mathbf G)\,e^{i(\bk+\mathbf G)\cdot\br},
 \end{equation}
-as produced by Quantum ESPRESSO (QE). BEE does not use the coefficients
-$C_{n\bk}(\mathbf G)$ directly. It uses the states on a uniform real-space
-grid of the unit cell, $\br_{i_1i_2i_3}=\frac{i_1}{n_1}\mathbf a_1+
-\frac{i_2}{n_2}\mathbf a_2+\frac{i_3}{n_3}\mathbf a_3$, and replaces every
-cell integral by a sum,
+as produced by Quantum ESPRESSO (QE). BEE uses the states on a uniform
+real-space grid of the unit cell, $\br_{i_1i_2i_3}=\frac{i_1}{n_1}\mathbf
+a_1+\frac{i_2}{n_2}\mathbf a_2+\frac{i_3}{n_3}\mathbf a_3$, and replaces
+every cell integral by a sum,
 \begin{equation}
 \int_\Omega d^3r\, f(\br)\;\approx\;\Delta V\sum_{\br} f(\br),\qquad
 \Delta V=\frac{\Omega}{n_1n_2n_3}.
 \end{equation}
-\guess{the grid functions $\psi_{n\bk}(\br)$, $|\nabla n|$, $\nabla^2 n$
-and $n(\br,\br')$ are reconstructed from the QE output by separate scripts;
-$E(\bk)$, the k-points and their weights come directly from QE.}
+The states are normalised to the cell, $\Delta V\sum_\br|\psi_{n\bk}|^2=1$.
+
+\paragraph{Origin of the data.} QE (\code{pw.x}) writes its data
+directory (\code{prefix.save}); the band energies $\epsilon_{n\bk}$ and
+the wavefunctions are extracted from it, and the grid file
+\code{psi\_file} is \emph{reconstructed} from the plane-wave coefficients
+by a separate script \guess{script to be added to the repository}. The
+k-points and their weights come from the QE output (weights sum to 2 for a
+spin-unpolarised run). The density, its gradient and Laplacian and the
+two-point density are computed by BEE itself (\code{calculation =
+'density'}, section~\ref{sec:density}); the stand-alone \code{density.f90}
+did the same but is replaced (it had a bug in the Laplacian, see
+section~\ref{sec:changes}).
 
 \subsection*{Module \code{bee\_qe}}
 \begin{description}
-\item[\code{read\_energies}] Reads $E(\bk)$ for the \code{nk} k-points,
-converts eV to Hartree when \code{energy\_unit='ev'}.
-\guess{$E(\bk)$ is the conduction-band energy (or the transition energy
-$E_c(\bk)-E_v(\bk_{\rm ref})$) of the band that forms the exciton.}
+\item[\code{read\_energies}] Reads one energy per k-point, converts eV to
+Hartree when \code{energy\_unit='ev'}. \code{energy\_file} holds the DFT
+conduction-band energies $\epsilon_c(\bk)$; the optional
+\code{energy\_v\_file} the valence-band energies $\epsilon_v(\bk)$.
 \item[\code{read\_weights}] Reads \code{kx ky kz w} and keeps $w(\bk)$.
-In the reference data $\sum_\bk w(\bk)=2$ (spin degeneracy).
 \item[\code{grid\_setup}] Stores $\mathbf a_{1,2,3}$ (bohr), computes
 $\Omega=\mathbf a_1\cdot(\mathbf a_2\times\mathbf a_3)$, $\Delta V$ and the
 fractional coordinates of all $n_r=n_1n_2n_3$ points.
 \item[\code{grid\_index}] Linear index $r=((i_1-1)n_2+i_2-1)n_3+i_3$, the
 order of the data files ($i_3$ fastest).
-\item[\code{grid\_distance}] $|\br-\br'|$. With \code{minimum\_image} the
-fractional difference is folded into $[-\tfrac12,\tfrac12)$ (periodic
-images). The original codes did not do this (default \code{.false.}).
-\item[\code{read\_wavefunctions}] Reads $\psi_{n\bk}(\br)$ for all k-points
-and bands $1..$\code{nbnd\_file} and keeps only the hole state
-$\psi_v(\br)=\psi_{i_v,\bk_{\rm ref}}(\br)$ and the electron states
-$\psi_c(\br,\bk)=\psi_{i_c,\bk}(\br)$. Read on rank 0 and broadcast.
-\item[\code{read\_density}] Reads $n(\br)$, $n'(\br)$, $n''(\br)$
-\guess{$n'=|\nabla n|$, $n''=\nabla^2 n$}.
-\item[\code{read\_density\_nonloc}] Reads the two-point density
-$n(\br,\br')$ used by the Slater kernel \guess{$n(\br,\br')=
-|\rho(\br,\br')|^2$ with $\rho$ the one-body density matrix}.
+\item[\code{grid\_distance}] $|\br-\br'|$; with \code{min\_image} the
+fractional difference is folded into $[-\frac12,\frac12)$ (nearest image).
+\item[\code{grid\_image\_distance}] $|\br-\br'-\mathbf R|$ for a lattice
+vector $\mathbf R=\sum_in_i\mathbf a_i$.
+\item[\code{reciprocal\_vectors}] $\mathbf b_i$ with
+$\mathbf a_i\cdot\mathbf b_j=\delta_{ij}$ (no factor $2\pi$).
+\item[\code{read\_psi\_bands}] Reads \code{psi\_file} (loops: k, band
+$1..$\code{nbnd\_file}, $i_1,i_2,i_3$; one \code{(re,im)} per line) and
+keeps the requested bands for all k-points, $\psi(\br,i,\bk)$. Read on
+rank 0 and broadcast.
+\item[\code{read\_density}] Reads $n$, $|\nabla n|$, $\nabla^2n$
+(the file written by \code{calculation='density'}).
+\item[\code{read\_density\_nonloc}] Reads $n_{\rm nl}(\br,\br')=
+|\gamma(\br,\br')|^2$.
 \end{description}
 
 %======================================================================
@@ -96,24 +110,29 @@ $n(\br,\br')$ used by the Slater kernel \guess{$n(\br,\br')=
 \begin{description}
 \item[\code{bee\_kinds}] Kind \code{dp} (64-bit real), $\pi$, $i$,
 Ry, Ha, bohr, program version.
-\item[\code{bee\_parallel}] All MPI calls. \code{para\_init},
-\code{para\_end}; \code{para\_range} splits an index range into contiguous
-blocks, one per rank; \code{para\_sum} (\code{MPI\_Allreduce}) and
-\code{para\_bcast} for real and complex arrays; \code{bee\_error} prints a
-message and stops all ranks. Without \code{-DBEE\_MPI} these routines do
-nothing, so the same source builds a serial program.
+\item[\code{bee\_parallel}] All MPI calls (file \code{bee\_parallel.F90},
+preprocessed). \code{para\_init}, \code{para\_end}; \code{para\_range}
+splits an index range into contiguous blocks, one per rank;
+\code{para\_sum} (\code{MPI\_Allreduce}) and \code{para\_bcast} for real
+and complex arrays; \code{para\_sum\_raw}, \code{para\_bcast\_raw} for a
+complex array of any rank; \code{bee\_error} prints a message and stops
+all ranks. Without \code{-DBEE\_MPI} these routines do nothing.
 \item[\code{bee\_variables}] Every input parameter with its default value.
 \item[\code{bee\_input}] \code{read\_input} reads the namelists
 \code{\&control}, \code{\&system}, \code{\&kernel}, \code{\&casida},
-\code{\&dmft}, \code{\&fxc} (a missing group keeps the defaults),
-fills derived defaults (e.g.\ \code{ik\_ref = nk}), checks consistency and
-echoes the input. \code{read\_group}, \code{require},
-\code{set\_defaults\_and\_check}, \code{echo\_input}, \code{echo\_file}
-are its helpers.
-\item[\code{bee\_io}] \code{open\_old}/\code{open\_new} (files with clear
-error messages), \code{read\_kmatrix}/\code{write\_kmatrix} for the
-$n_k\times n_k$ complex matrices (lines \code{i j (re,im)}),
-\code{to\_lower}.
+\code{\&dmft}, \code{\&fxc}, \code{\&tddft} (a missing group keeps its
+defaults), fills derived defaults, checks consistency (\code{keyword}
+validates every text option) and echoes the input.
+\item[\code{bee\_io}] \code{open\_old}/\code{open\_new},
+\code{read\_kmatrix}/\code{write\_kmatrix} for $n_k\times n_k$ complex
+matrices (lines \code{i j (re,im)}), \code{to\_lower}.
+\item[\code{bee\_fft}] \code{fft\_radix2}: in-place iterative radix-2
+Cooley--Tukey transform $z_j\leftarrow\sum_lz_le^{\pm2\pi ijl/n}$
+(bit-reversal permutation, then $\log_2n$ butterfly stages), written for
+BEE. \code{time\_to\_frequency}: $F(\omega_j)=\Delta t\sum_lf(t_l)
+e^{i\omega_jt_l}$, $\omega_j=2\pi j/(N\Delta t)$, after zero padding to
+$N=2^m$ and an optional Hann window $\frac12[1-\cos(2\pi l/(n-1))]$.
+\code{next\_pow2}.
 \item[\code{bee} (main program)] Starts MPI, reads the input file named on
 the command line (default \code{bee.in}), calls the driver chosen by
 \code{calculation}, prints the wall time.
@@ -121,152 +140,250 @@ the command line (default \code{bee.in}), calls the driver chosen by
 
 %======================================================================
 \section{Static properties}
-\subsection{Kernel matrices: module \code{bee\_kernels}}
-The hole is fixed in band $i_v$ at $\bk_{\rm ref}$ and the electron runs
-over band $i_c$ at all $\bk$. With the pair amplitude
+\subsection{Density: module \code{bee\_density}}\label{sec:density}
+From the occupied bands $v=1..$\code{n\_occ}:
+\begin{align}
+n(\br)&=\sum_\bk w_\bk\sum_v|\psi_{v\bk}(\br)|^2,\\
+\gamma(\br,\br')&=\sum_\bk w_\bk\sum_v\psi_{v\bk}(\br)\psi^*_{v\bk}(\br'),
+\qquad n_{\rm nl}(\br,\br')=|\gamma(\br,\br')|^2 .
+\end{align}
+With QE weights ($\sum w=2$) both include the two spins.
+\begin{description}
+\item[\code{run\_density}] Reads weights and bands, writes
+\code{density\_file} (columns $n$, $|\nabla n|$, $\nabla^2n$) and, with
+\code{write\_nonloc}, \code{density\_nonloc\_file}; prints the number of
+electrons $\Delta V\sum_\br n$.
+\item[\code{density\_from\_psi}] The sum above.
+\item[\code{density\_derivatives}] With fractional coordinates
+$u_i=\br\cdot\mathbf b_i$ and steps $h_i=1/n_i$, periodic central
+differences
+\begin{align}
+\partial_in&=\frac{n(u+h_i)-n(u-h_i)}{2h_i},\quad
+\partial_i^2n=\frac{n(u+h_i)-2n(u)+n(u-h_i)}{h_i^2},\\
+\partial_i\partial_jn&=\frac{n(u+h_i+h_j)-n(u+h_i-h_j)-n(u-h_i+h_j)+n(u-h_i-h_j)}{4h_ih_j},
+\end{align}
+and the exact metric of the (possibly non-orthogonal) cell,
 \begin{equation}
-B(\br,\bk)=\psi_{i_c\bk}(\br)\,\psi^*_{i_v\bk_{\rm ref}}(\br),
+\nabla n=\sum_i\mathbf b_i\,\partial_in,\qquad
+\nabla^2n=\sum_{ij}(\mathbf b_i\cdot\mathbf b_j)\,\partial_i\partial_jn .
 \end{equation}
-the electron-hole kernel matrix is
+The error is $O(h^2)$ (checked on an analytic density in a hexagonal cell:
+$4.5\%$ and $2.3\%$ for 12 points per period, as expected).
+\item[\code{density\_nonlocal}] $\Phi=\Psi\,\mathrm{diag}(\sqrt{w})$
+($n_r\times n_{\rm occ}n_k$), $\gamma=\Phi\Phi^\dagger$, columns split
+over ranks.
+\end{description}
+
+\subsection{Kernel matrices: module \code{bee\_kernels}}
+\paragraph{Pair amplitudes.} With hole band $i_v$ and electron band $i_c$,
+\begin{equation}
+B(\br,\bk)=\begin{cases}
+\psi_{i_c\bk}(\br)\,\psi^*_{i_v\bk_{\rm ref}}(\br) &
+\code{pair\_type='trion'} \text{ (hole fixed; files \code{F\_tr\_kq\_*})},\\
+\psi_{i_c\bk}(\br)\,\psi^*_{i_v\bk}(\br) &
+\code{pair\_type='exciton'} \text{ (vertical pairs; files \code{F\_kq\_*})},
+\end{cases}
+\end{equation}
+and the kernel matrix (Eq.~(1) of the code notes with $m=a=c$, $l=b=v$)
 \begin{equation}
 F(\bk,\bq)=\int d^3r\,d^3r'\;B^*(\br,\bk)\,f_{xc}(\br,\br')\,B(\br',\bq).
 \end{equation}
 
 \paragraph{\code{run\_kernels}.} Parses \code{kernels}, sets up the grid,
-reads $\psi$ (and $n$, $n(\br,\br')$ when needed), builds $B$, computes
-each requested matrix and writes it to
-\code{<kernel\_prefix><name>.dat} (\code{W\_kq.dat} for $W$).
+reads bands $i_v,i_c$ for all k (\code{read\_psi\_bands}), builds $B$,
+obtains $n$, $\nabla n$, $\nabla^2n$, $n_{\rm nl}$ either from files
+(\code{density\_source='file'}) or from \code{psi\_file}
+(\code{'psi'}, bands $1..$\code{n\_occ}), computes the requested matrices
+and writes \code{<kernel\_prefix><name>.dat}, \code{W\_kq.dat},
+\code{G\_kp.dat}.
 
-\paragraph{\code{parse\_kernel\_list}.} Converts the list
-\code{'local LDA GEA PW91 PBE corr LR Slater W'} into flags.
-
-\paragraph{\code{local\_kernel}.} For $f_{xc}(\br,\br')=f(\br)\delta(\br-\br')$:
-\begin{equation}
-F(\bk,\bq)=\Delta V\sum_{\br}B^*(\br,\bk)f(\br)B(\br,\bq)
-=\Delta V\,[B^\dagger\,\mathrm{diag}(f)\,B]_{\bk\bq},
-\end{equation}
-one matrix product; grid points are split over ranks and summed.
+\paragraph{\code{local\_kernel}.} For $f_{xc}=f(\br)\delta(\br-\br')$:
+$F=\Delta V\,B^\dagger\mathrm{diag}(f)B$ (grid split over ranks).
 
 \paragraph{\code{nonlocal\_kernel}.} For $f_{xc}=g(\br,\br')/|\br-\br'|$:
 \begin{equation}
-F(\bk,\bq)=\Delta V^2\sum_{\br}\sum_{\br'\neq\br}B^*(\br,\bk)
-\frac{g(\br,\br')}{|\br-\br'|}B(\br',\bq)
-\;+\;c_{\rm self}\,g_{\rm self}\sum_{\br}B^*(\br,\bk)B(\br,\bq).
+F(\bk,\bq)=\Delta V^2\sum_{\br,\br'}B^*(\br,\bk)
+\Big[\sum_{\mathbf R}{}^{'}\frac{g(\br,\br')}{|\br-\br'-\mathbf R|}\Big]
+B(\br',\bq)\;+\;c_{\rm self}\,g(\br,\br)\sum_{\br}B^*(\br,\bk)B(\br,\bq),
 \end{equation}
-For each row $\br$ the kernel row $K(\br,\cdot)$ is built on the fly
-(memory $O(n_r)$) and multiplied by $B$; rows are split over ranks; cost
-$O(n_r^2n_k)$.
+where $\sum'$ omits $\mathbf R=0$ at $\br=\br'$. The $\br=\br'$ term
+integrates $1/s$ over a sphere of volume $\Delta V$,
+$c_{\rm self}=2\pi(3/4\pi)^{2/3}\Delta V^{5/3}$. Each row of the bracket is
+built on the fly (memory $O(n_r)$), cost $O(n_r^2n_kN_{\mathbf R})$.
 \begin{itemize}
-\item \code{LR}: $g=$\code{g\_lr}$=-1$ (a $-1/r$ long-range kernel).
-\item \code{Slater}: $g(\br,\br')=-2\,n(\br,\br')/[n(\br)n(\br')]$,
-the exchange hole of the Slater potential.
-\end{itemize}
-The $\br=\br'$ term: $1/|\br-\br'|$ is integrated over a sphere of volume
-$\Delta V$ (radius $R=(3\Delta V/4\pi)^{1/3}$),
+\item \code{LR}: $f(q)=-\alpha/q^2$, i.e.\ $g=-\alpha/4\pi$
+(\code{alpha\_lr}, default $4\pi$, which is the $g=-1$ of the original
+code). Its on-site value is $-\alpha/4\pi$.
+\item \code{Slater} (\code{xc\_form='standard'}): the
+Petersilka--Gossmann--Gross (PGG) exchange kernel
 \begin{equation}
-\int_{|\mathbf s|<R}\frac{d^3s}{s}=2\pi R^2,\qquad
-c_{\rm self}=\Delta V\cdot2\pi R^2
-=2\pi\left(\tfrac{3}{4\pi}\right)^{2/3}\Delta V^{5/3}.
+f_x^{\rm PGG}(\br,\br')=-\frac{|\gamma(\br,\br')|^2}{2\,n(\br)n(\br')|\br-\br'|},
 \end{equation}
-The on-site values are $g_{\rm self}=-1$ (LR) and $-2$ (Slater, input
-\code{g\_self\_slater}). \guess{for a closed shell $n(\br,\br)=n(\br)^2/2$
-would give $-1$ for Slater; $-2$ is the value of the original code.}
+for spin-summed $\gamma$ and $n$, so $g=-n_{\rm nl}/(2nn')$ and the
+on-site value ($\gamma(\br,\br)=n$) is $-\frac12$. \code{xc\_form='legacy'}
+keeps the original $g=-2n_{\rm nl}/(nn')$, on-site $-2$, which is four
+times PGG. Points with $n\le n_{\min}$ are skipped.
+\end{itemize}
 
-\paragraph{\code{pair\_overlap}.} $\sum_\br B^*(\br,\bk)B(\br,\bq)$,
-used by the on-site term.
+\paragraph{Periodic images.} \code{image\_shells}$=(N_1,N_2,N_3)$ sums
+$\mathbf R=\sum n_i\mathbf a_i$, $|n_i|\le N_i$; \code{minimum\_image}
+uses only the nearest image. Both are allowed only for
+\code{pair\_type='exciton'}: a vertical pair is cell periodic,
+$B(\br+\mathbf R)=B(\br)$, so the lattice sum is the periodic ($\mathbf
+Q=0$) kernel. For fixed-hole pairs $B(\br+\mathbf R,\bk)=e^{i(\bk-\bk_{\rm
+ref})\cdot\mathbf R}B(\br,\bk)$; in an infinite crystal the integral over
+all space conserves the pair momentum and $F(\bk,\bq)$ would be diagonal.
+The off-diagonal trion kernel of BEE (and of the original code) therefore
+belongs to the isolated-cell model (all of $\br,\br'$ in the home cell),
+and no images are added. The original codes measured $|\br-\br'|$ inside
+the home cell only (lines \code{rl=dsqrt((rx-rxp)**2+...)} of
+\code{F\_tr\_kq\_LR.f} and \code{w\_kq.f}); this is the default here.
+The Slater kernel always uses the home cell (where $n_{\rm nl}$ is known).
 
-\paragraph{\code{ee\_kernel} (trions).} Repulsion of the electron with a
-second electron in $(i_c,\bk_{\rm ref})$, density
-$n_{\rm ref}(\br)=|\psi_{i_c\bk_{\rm ref}}(\br)|^2$:
-\begin{align}
-V(\br)&=\Delta V\sum_{\br'\neq\br}\frac{n_{\rm ref}(\br')}{|\br-\br'|}
-+\frac{c_{\rm self}}{\Delta V}\,n_{\rm ref}(\br),\\
-W(\bk,\bq)&=\Delta V\sum_\br\psi^*_{i_c\bk}(\br)\,V(\br)\,
-\psi_{i_c\bq}(\br).
-\end{align}
-Only the direct (Hartree) term is included.
+\paragraph{\code{pair\_overlap}.} $\sum_\br B^*(\br,\bk)B(\br,\bq)$.
+
+\paragraph{\code{ee\_kernel} (trions).} Repulsion with a second electron
+in $(i_c,\bk_{\rm ref})$, Eq.~(3) of the code notes with
+$k_2=k_4=k_{\rm ref}$:
+\begin{equation}
+V(\br)=\Delta V\sum_{\br'\neq\br}\frac{n_{\rm ref}(\br')}{|\br-\br'|}
++\frac{c_{\rm self}}{\Delta V}n_{\rm ref}(\br),\qquad
+W(\bk,\bq)=\Delta V\sum_\br\psi^*_{i_c\bk}V\psi_{i_c\bq},
+\end{equation}
+$n_{\rm ref}=|\psi_{i_c\bk_{\rm ref}}|^2$; home cell only (the potential of
+a periodic extra charge is not defined).
+
+\paragraph{\code{g\_tensor} (TDDFT).} Eq.~(6) of the code notes,
+\begin{equation}
+G^{lm,ab}_{\bk\bp}=\Delta V\sum_\br\psi^*_{l\bk}(\br)\psi_{m\bk}(\br)
+\psi_{a\bp}(\br)\psi^*_{b\bp}(\br),
+\end{equation}
+for bands in \code{g\_bands}, computed as one product
+$X^TY$ with $X_{\br,(lm\bk)}=\psi^*_{l\bk}\psi_{m\bk}$,
+$Y_{\br,(ab\bp)}=\psi_{a\bp}\psi^*_{b\bp}$. Written as lines
+\code{k p l m a b (re,im)}. Note
+$(G^{lm,ab}_{\bk\bp})^*=G^{ml,ba}_{\bk\bp}$, which makes $B_\bk$ Hermitian
+for a real $f_{xc}$.
 
 \subsection{Exchange-correlation kernels: module \code{bee\_xc}}
-All functions return $f(n)=\partial^2E_{xc}/\partial n^2$ (Hartree a.u.),
-transcribed from the original \code{F\_tr\_kq\_local.f}. With
+All kernels are set to $0$ where $n\le n_{\min}$.
+\code{xc\_form='standard'} (default) uses
 \begin{equation}
-s=\frac{n'}{4(3\pi^2)^{1/3}n^{4/3}},\qquad
-t=\frac{n''}{16(3\pi^2)^{2/3}n^{5/3}}
+s=\frac{|\nabla n|}{2(3\pi^2)^{1/3}n^{4/3}},\qquad
+q=\frac{\nabla^2n}{4(3\pi^2)^{2/3}n^{5/3}} .
 \end{equation}
-(\code{reduced\_st}; \guess{the usual definitions have $2$ and $4$ in
-place of $4$ and $16$}):
 \begin{description}
-\item[\code{fx\_local}] $f=-4\pi$, a contact model kernel.
-\item[\code{fx\_lda}] $f_x^{\rm LDA}=-(9\pi)^{-1/3}n^{-2/3}$ ($0$ for
-$n\le n_{\min}$).
-\item[\code{fx\_gea}] $f_x^{\rm GEA}=f_x^{\rm LDA}\,
-[1-\tfrac{280}{81}s^2+\tfrac{80}{27}t]$.
-\item[\code{gga\_assemble}] For an enhancement factor $F(s)$, with
-$G=\frac1n(t-\frac43s^2)$, $H=\frac1{n^2}(-\frac83t+\frac{44}9s^2)$,
-$V_x=-(3/\pi)^{1/3}n^{1/3}$, $E_x=-\frac34(3/\pi)^{1/3}n^{4/3}$:
-$f=f_x^{\rm LDA}F-2V_xF''G+E_xF''''G^2-E_xF''H$.
-\item[\code{fx\_pw91}] PW91 exchange, $F=A/B$ with
-$A=1+a_1s\,\mathrm{asinh}(a_2s)+(a_3-a_4e^{-100s^2})s^2$,
-$B=1+a_1s\,\mathrm{asinh}(a_2s)+a_5s^4$, and the derivatives of the
-original code. \guess{some terms of $F''''$, e.g.\ $-4A'''B^3$, look
-incomplete (a factor $B'$ seems missing); they are kept as in the
-original.}
-\item[\code{fx\_pbe}] PBE exchange, $F=1+\kappa-\kappa/(1+\mu s^2/\kappa)$
-written as $A/B$, $\beta=0.066725$, $\kappa=0.804$.
-\item[\code{fc\_pw92}] PW92 correlation (unpolarised):
-$\epsilon_c(r_s)=-2A(1+\alpha_1r_s)\ln[1+1/(2A\,g)]$,
-$g=\beta_1r_s^{1/2}+\beta_2r_s+\beta_3r_s^{3/2}+\beta_4r_s^2$,
-$f=\epsilon_c''(r_s)\,r_s'^2+\epsilon_c'(r_s)\,r_s''$.
-\guess{the code uses $\ln[1+A/(2g)]$ in $\epsilon_c'$, while PW92 has
-$\ln[1+1/(2Ag)]$; the full kernel $\partial^2(n\epsilon_c)/\partial n^2$ also has
-$2\,\partial\epsilon_c/\partial n$.}
-\item[\code{xc\_kernel}] Selects one of the above by name.
+\item[\code{fx\_local}] $f=-4\pi$ (contact model).
+\item[\code{fx\_lda}] $f_x^{\rm LDA}=\partial^2e_x^{\rm LDA}/\partial n^2
+=-(9\pi)^{-1/3}n^{-2/3}$, $e_x^{\rm LDA}=-\frac34(3/\pi)^{1/3}n^{4/3}$.
+\item[\code{gga\_factor}] For an exchange GGA,
+$e_x=e_x^{\rm LDA}(n)F(s)$. With $p=|\nabla n|$ and $h=(\partial
+e_x/\partial p)/p$, the potential is
+$v_x=\partial_ne_x-\nabla\cdot(h\nabla n)
+=\partial_ne_x-\partial_nh\,p^2-h\,\nabla^2n-\partial_ph\,
+(\nabla p\cdot\nabla n)$. The kernel used is $f=\partial v_x/\partial n$ at
+fixed $\nabla n$ and $\nabla^2n$, dropping the Hessian term (it vanishes
+for the gradient expansion, where $\partial_ph=0$):
+\begin{equation}
+f=\partial^2_ne_x-p^2\partial^2_nh-\nabla^2n\,\partial_nh
+=f_x^{\rm LDA}\big[F-sF'-3s^2F''-4s^3F'''+3qF''\big].
+\end{equation}
+The last form was obtained symbolically and checked to $10^{-15}$ against
+high-precision numerical derivatives. It is the exact local kernel for
+$F=1$ (LDA) and for the gradient expansion.
+\item[\code{enh\_gea}] $F=1+\mu s^2$, $\mu=10/81$, giving
+$f=f_x^{\rm LDA}[1-\frac{70}{81}s^2+\frac{20}{27}q]$. (This is identical
+to the formula of the original code, $1-\frac{280}{81}s_o^2+\frac{80}{27}t_o$
+with its variables $s_o=s/2$, $t_o=q/4$.)
+\item[\code{enh\_pw91}] Perdew--Wang 1991,
+$F=A/B$, $A=1+c_1sR(s)+(c_3-c_4e^{-100s^2})s^2$,
+$B=1+c_1sR(s)+c_5s^4$, $R=\mathrm{asinh}(c_2s)$, $c_{1..5}=0.19645,
+7.7956, 0.2743, 0.1508, 0.004$. Derivatives by the Leibniz rule on
+$A=FB$: $F'=(A'-FB')/B$, $F''=(A''-2F'B'-FB'')/B$,
+$F'''=(A'''-3F''B'-3F'B''-FB''')/B$, with closed forms for the
+derivatives of $c_1s\,\mathrm{asinh}(c_2s)$ and $s^2e^{-100s^2}$.
+\item[\code{enh\_pbe}] PBE, $F=1+\kappa-\kappa/D$, $D=1+\mu s^2/\kappa$,
+$\kappa=0.804$, $\mu=\beta\pi^2/3=0.21951$:
+$F'=2\mu s/D^2$, $F''=2\mu/D^2-8\mu^2s^2/(\kappa D^3)$,
+$F'''=-24\mu^2s/(\kappa D^3)+48\mu^3s^3/(\kappa^2D^4)$.
+\item[\code{fc\_pw92}] Perdew--Wang 1992 correlation (unpolarised):
+$\epsilon_c=-2A(1+\alpha_1r_s)\ln[1+1/(2AG)]$,
+$G=\beta_1r_s^{1/2}+\beta_2r_s+\beta_3r_s^{3/2}+\beta_4r_s^2$, and the
+full kernel
+\begin{equation}
+f_c=\frac{\partial^2(n\epsilon_c)}{\partial n^2}
+=2\frac{d\epsilon_c}{dn}+n\frac{d^2\epsilon_c}{dn^2},\qquad
+\frac{dr_s}{dn}=-\frac{r_s}{3n},\quad\frac{d^2r_s}{dn^2}=\frac{4r_s}{9n^2}.
+\end{equation}
+\item[\code{xc\_kernel}] Selects a kernel by name and \code{xc\_form}.
+\item[\code{xc\_legacy} and \code{*\_legacy}] The formulas of the original
+\code{F\_tr\_kq\_local.f}, kept only to reproduce old results
+(\code{xc\_form='legacy'}); what is wrong with them is listed in
+section~\ref{sec:changes}.
 \end{description}
-In PW91, PBE and PW92 only $n\le0$ is skipped, as in the original code.
 
 \subsection{Exciton and trion: module \code{bee\_casida}}
-\paragraph{\code{run\_casida}.} Builds the effective two-particle
-Hamiltonian on the k-mesh (Tamm-Dancoff form of the Casida equation, hole
-fixed at $\bk_{\rm ref}$):
+\paragraph{\code{run\_casida}.} Tamm--Dancoff form of the Casida equation
+(Eqs.~(2) and (4) of the code notes) on the k-mesh:
 \begin{equation}
-H_{\bk\bq}=E(\bk)\delta_{\bk\bq}
-+\frac{s_K}{\varepsilon}F_{\bk\bq}w_\bq
-+x_c\,F^{c}_{\bk\bq}w_\bq
-+\left[\frac{s_{ee}}{\varepsilon_{ee}}W_{\bk\bq}w_\bq\right]_{\rm trion},
+\sum_\bq\big[E(\bk)\delta_{\bk\bq}+K_{\bk\bq}w_\bq\big]A_\lambda(\bq)
+=\Omega_\lambda A_\lambda(\bk),
 \end{equation}
-with $s_K=$\code{kernel\_scale}, $\varepsilon=$\code{epsilon},
-$x_c=$\code{x\_corr}, $s_{ee}=$\code{ee\_spin\_factor}$=\frac12$ (only the
-electron of opposite spin interacts), $\varepsilon_{ee}=$\code{epsilon\_ee}.
-It solves $H A_\lambda=\Omega_\lambda A_\lambda$ and writes
-$\Omega_\lambda-E(\bk_{\rm ref})$ in eV to \code{Eq0}. Negative values are
-bound states; the lowest is the exciton (trion) binding energy.
+\begin{gather}
+E(\bk)=\begin{cases}\epsilon_c(\bk)-\epsilon_v(\bk)&\text{exciton}
+\ (\epsilon_v=0\text{ if \code{energy\_v\_file} is blank})\\
+\epsilon_c(\bk)+E_{\rm exc}&\text{trion (\code{exciton\_energy})}\end{cases},\\
+K=\frac{s_K}{\varepsilon}F+x_cF^c+\Big[\frac{s_{ee}}{\varepsilon_{ee}}W\Big]_{\rm trion}.
+\end{gather}
+$\Omega_\lambda-E(\bk_{\rm ref})$ (without $E_{\rm exc}$) is written in
+eV to \code{Eq0}; negative values are bound states.
 
-\paragraph{\code{add\_weighted}.} Adds a kernel with Brillouin-zone
-weights. \code{weighting='column'} uses $K_{\bk\bq}w_\bq$, which is not
-Hermitian when the weights differ; LAPACK then reads only the upper
-triangle (original behaviour). \code{'symmetric'} uses
-$\sqrt{w_\bk}K_{\bk\bq}\sqrt{w_\bq}$, which is Hermitian and has the same
-spectrum as the exact non-Hermitian $K_{\bk\bq}w_\bq$.
+\paragraph{Weights.} With $D=\mathrm{diag}(w)$, $M=E+KD$ is similar to
+$D^{1/2}MD^{-1/2}=E+D^{1/2}KD^{1/2}$, which is Hermitian when $K$ is. Both
+have the same eigenvalues; $X_\lambda=D^{1/2}A_\lambda$ are the
+eigenvectors of the Hermitian form, normalised as $\sum_\bk|X|^2=1$.
+\code{weighting}:
+\begin{itemize}
+\item \code{'auto'} (default): $\|K-K^\dagger\|_F/\|K\|_F\le$
+\code{herm\_tol} $\Rightarrow$ \code{'symmetric'}, else \code{'general'}.
+\item \code{'symmetric'}: Hermitian part of $D^{1/2}KD^{1/2}$, LAPACK
+\code{ZHEEV}.
+\item \code{'general'}: $E+KD$ with \code{ZGEEV}, eigenvalues sorted by
+real part, $X=D^{1/2}A$ normalised; complex parts are written as a third
+column of \code{Eq0}.
+\item \code{'legacy'} (alias \code{'column'}): $E+KD$ given to
+\code{ZHEEV}, which reads only the upper triangle, i.e.\ it solves
+$H_{ij}=K_{ij}w_{\max(i,j)}$ (Hermitian completion), not the stated
+problem.
+\end{itemize}
+For the reference trion data ($K$ Hermitian to $10^{-15}$) the exact
+lowest states are $+0.0021$, $+0.0438$, $+0.0877$\,eV relative to
+$E(\bk_{\rm ref})$ (the conduction-band minimum), while \code{'legacy'}
+gives $-0.1115$, $-0.0317$, $+0.0328$\,eV. The bound state of the
+original code comes from the weighting.
 
-\paragraph{\code{diagonalize}.} LAPACK \code{ZHEEV} with a workspace
-query; eigenvalues ascending, eigenvectors overwrite $H$.
+\paragraph{\code{add\_diagonal}, \code{diag\_hermitian},
+\code{diag\_general}.} Helpers; LAPACK workspace queries.
 
 \paragraph{\code{write\_eigenvectors}.} File \code{vectors}: lines
-$(\bk,\lambda,A_\lambda(\bk))$.
+$(\bk,\lambda,X_\lambda(\bk))$.
 
-\paragraph{\code{write\_spectra}.} Model spectra on
-$\omega=\omega_{\min}+i\,\Delta\omega$ (eV):
+\paragraph{\code{write\_spectra}.} On $\omega=\omega_{\min}+i\Delta\omega$
+(eV):
 \begin{equation}
-A(\omega)=\sum_\lambda\frac{d_\lambda}{(\omega-\Omega_\lambda)^2+\gamma^2},
-\qquad
-P(\omega)=s_{\rm em}\,4\pi\left|\frac{\omega^4A(\omega)}
-{e^{(\omega-\Omega_1)/T}-1}\right|\;(\omega>\Omega_1),
+A(\omega)=\sum_\lambda d_\lambda L(\omega-\Omega_\lambda),\qquad
+P(\omega)=s_{\rm em}4\pi\left|\frac{\omega^4A(\omega)}
+{e^{(\omega-\Omega_1)/T}-1}\right|\ (\omega>\Omega_1),
 \end{equation}
-a van Roosbroeck-Shockley-type emission. $d_\lambda$:
-\code{oscillator='weighted'} gives $\sum_\bk w_\bk|A_\lambda(\bk)|^2$;
-\code{'legacy'} reproduces the original, which sums row $\lambda$ of the
-eigenvector matrix. \guess{the textbook oscillator strength is
-$|\sum_\bk \sqrt{w_\bk}A_\lambda(\bk)\,d_{cv}(\bk)|^2$.}
+$L=\frac{\delta/\pi}{x^2+\delta^2}$ (\code{lineshape='lorentzian'},
+$\delta=$\code{broadening}; $=-\frac1\pi\mathrm{Im}\frac1{x+i\delta}$ as in
+the code notes) or $1/(x^2+\gamma_2)$ (\code{'legacy'}).
+Oscillator strengths $d_\lambda$ (\code{oscillator}):
+\code{'weighted'} $\sum_\bk w_\bk|X_\lambda(\bk)|^2$ (BEE default);
+\code{'coherent'} $|\sum_\bk\sqrt{w_\bk}X_\lambda(\bk)|^2/\sum_\bk w_\bk$,
+the textbook $|\sum_\bk\sqrt{w_\bk}X_\lambda(\bk)d_{cv}(\bk)|^2$ for a
+k-independent dipole; \code{'none'} $1$ (density of excitations);
+\code{'legacy'} row $\lambda$ of the eigenvector matrix (original).
 
 %======================================================================
 \section{Dynamics}
@@ -276,111 +393,293 @@ $\omega_n=\pi T(2n+1)$, $n=-N..N-1$. Site \code{imp\_site} is correlated
 in its first \code{n\_corr} orbitals; all other sites keep
 $\Sigma=-i\,$\code{sigma\_init}.
 \begin{description}
-\item[\code{run\_dmft}] Loop over $U$ values, then the self-consistency
-loop below until $\sum|\Delta\Sigma|<$\code{tol\_sigma} (and
-$|\Delta\mu|<$\code{tol\_mu}). Linear mixing
-$\Sigma\leftarrow(1-\alpha)\Sigma+\alpha\Sigma_{\rm new}$, with
-$\alpha=$\code{mix}, or \code{mix\_late} once
-$\sum|\Delta\Sigma|<$\code{mix\_switch}.
-\item[\code{read\_dos}] Reads the projected DOS $D_{sm\sigma}(\epsilon)$
-of every site (up block, down block stored negative); column $c$ goes to
-orbital \code{dos\_column\_map(c)}. Sets
-$n^{\rm shift}_{sl}=\frac12\int D_{sl}\,d\epsilon$, the part of the
-occupation missed by a symmetric Matsubara sum.
-\item[\code{dos\_diagnostics}] Prints number of states, electrons and
-magnetisation (up to \code{i\_fermi}), writes \code{norm} and the DOS of
-the correlated site.
-\item[\code{build\_umatrix}] Kanamori-type density-density interaction
-among the correlated orbitals: $U$ (same orbital, opposite spin), $U-J$
-(different orbitals, opposite spin), $U-2J$ (different orbitals, same
-spin), $J=$\code{j\_over\_u}$\,U$.
+\item[\code{run\_dmft}] Loop over $U$, then the self-consistency loop
+until $\sum|\Delta\Sigma|<$\code{tol\_sigma} (and
+$|\Delta\mu|<$\code{tol\_mu}); mixing
+$\Sigma\leftarrow(1-\alpha)\Sigma+\alpha\Sigma_{\rm new}$, $\alpha=$
+\code{mix}, or \code{mix\_late} once $\sum|\Delta\Sigma|<$\code{mix\_switch}.
+\item[\code{read\_dos}] Projected DOS $D_{sm\sigma}(\epsilon)$ of every
+site; column $c$ goes to orbital \code{dos\_column\_map(c)};
+$n^{\rm shift}_{sl}=\frac12\int D_{sl}\,d\epsilon$.
+\item[\code{dos\_diagnostics}] Numbers of states and electrons, moments,
+files \code{norm}, \code{dos\_imp\_*.dat}.
+\item[\code{build\_umatrix}] Density-density interaction: $U$ (same
+orbital), $U-J$ (different orbitals, opposite spin), $U-2J$ (different
+orbitals, same spin), $J=$\code{j\_over\_u}$\,U$.
 \item[\code{local\_green}]
 $G_{sl}(i\omega_n)=\Delta\epsilon\sum_\epsilon
-\dfrac{D_{sl}(\epsilon)}{i\omega_n+\mu-\epsilon-\Sigma_{sl}(i\omega_n)}$.
-\item[\code{weiss\_field}] $\mathcal G_0=[G^{-1}+\Sigma]^{-1}=G/(1+G\Sigma)$
-on $|n|\le N$; outside, $\mathcal G_0=-i/\omega_n$ (free tail, used by the
-convolution).
+D_{sl}(\epsilon)/[i\omega_n+\mu-\epsilon-\Sigma_{sl}(i\omega_n)]$.
+\item[\code{weiss\_field}] $\mathcal G_0=G/(1+G\Sigma)$ for $|n|\le N$,
+$-i/\omega_n$ outside.
 \item[\code{densities}] $n_{sl}=n^{\rm shift}_{sl}+T\sum_n
-\mathrm{Re}\,G_{sl}(i\omega_n)$, for $G$ and $\mathcal G_0$.
-\item[\code{print\_densities}] Total and impurity electrons and moments.
-\item[\code{ipt\_sigma2}] Second-order self-energy
-\begin{equation}
-\Sigma^{(2)}_{ll'}(i\omega_n)=-T^2U_{ll'}^2\sum_{m,m'}
-\mathcal G_{0,l}(i\omega_m)\mathcal G_{0,l'}(i\omega_{m'})
-\mathcal G_{0,l'}(i\omega_m+i\omega_{m'}-i\omega_n),
-\end{equation}
-cost $O(N^3 n_{\rm so}^2)$, frequencies split over ranks.
+\mathrm{Re}\,G_{sl}(i\omega_n)$.
+\item[\code{ipt\_sigma2}]
+$\Sigma^{(2)}_{ll'}(i\omega_n)=-T^2U_{ll'}^2\sum_{m,m'}
+\mathcal G_{0l}(i\omega_m)\mathcal G_{0l'}(i\omega_{m'})
+\mathcal G_{0l'}(i\omega_m+i\omega_{m'}-i\omega_n)$.
 \item[\code{new\_sigma}] $\Sigma_l=\Sigma^{\rm HF}_l+\alpha_U
-\dfrac{\sum_{l'}A_{ll'}\Sigma^{(2)}_{ll'}}{1-\sum_{l'}B_{ll'}\Sigma^{(2)}_{ll'}}$,
-$\Sigma^{\rm HF}_l=\sum_{l'}U_{ll'}n_{l'}$. With
-\code{ipt\_interpolation=.false.} (original behaviour) $A=1$, $B=0$:
-plain IPT. With \code{.true.}: Kajueter-Kotliar-type
-$A=\frac{n(1-2n)+D}{n_0(1-n_0)}$, $B=\frac{1-2n}{2Un_0(1-n_0)}$,
-$D=\frac{T}{U}\sum_n\mathrm{Re}\,\Sigma G$.
+\frac{\sum_{l'}A_{ll'}\Sigma^{(2)}_{ll'}}{1-\sum_{l'}B_{ll'}\Sigma^{(2)}_{ll'}}$,
+$\Sigma^{\rm HF}_l=\sum_{l'}U_{ll'}n_{l'}$; $A=1$, $B=0$ (plain IPT,
+original) or the Kajueter--Kotliar interpolation
+(\code{ipt\_interpolation}).
 \item[\code{find\_mu}, \code{count\_electrons}] Damped Newton search of
-$\mu$ with $N(\mu)=T\sum_n\sum_{sl}\mathrm{Re}\,G_{sl}+\sum n^{\rm shift}
-=$\code{n\_electrons} (only with \code{update\_mu}; off in the original).
-\item[\code{write\_sigma}, \code{write\_gw}] Write
-$\Sigma-\Sigma^{\rm HF}$, $\Sigma^{\rm HF}$ and $G$ of the correlated
-orbitals.
+$\mu$ (\code{update\_mu}).
+\item[\code{write\_sigma}, \code{write\_gw}] Output files.
 \end{description}
 
 \subsection{Dynamical xc kernel: module \code{bee\_fxc}}
-\paragraph{\code{run\_fxc}.} From the DOS $D_{m\sigma}$ and a
-real-frequency self-energy (imaginary part forced $\le0$, scaled by
-\code{a\_sr}, \code{a\_si}; $0,0$ gives DFT+U):
+For every orbital $l$ and spin $\sigma$ (a real-frequency self-energy,
+imaginary part forced $\le0$, scaled by \code{a\_sr}, \code{a\_si}):
+\begin{equation}
+G_{l\sigma}(\omega)=\Delta\epsilon\sum_\epsilon
+\frac{D_{l\sigma}(\epsilon)}{\omega+\mu-\epsilon-\Sigma_{l\sigma}(\omega)+i\delta},
+\qquad G^0_{l\sigma}:\ \mu\to\mu_0,\ \Sigma=0,
+\end{equation}
+$G=1/\omega$ outside the self-energy window. The bubble of Eq.~(10) of
+Turkowski and Rahman (JPCM 29, 455601), with combined indices
+$a=(l,\sigma)$, $b=(l,\sigma')$ and a local, orbital-diagonal $G$,
+\begin{equation}
+\chi_l^{\sigma\sigma'}(\Omega)=\frac{\Delta\omega}{2\pi}\sum_{\omega'}
+G_{l\sigma}(\Omega+\omega')G_{l\sigma'}(\omega'),
+\end{equation}
+with $\omega'$ over the whole grid (\code{bubble\_range='full'}) or
+$\omega'\ge0$ (\code{'positive'}, original code). The Dyson equation
+$\chi=\chi_0+\chi_0f_{xc}\chi$ gives $f_{xc}=\chi_0^{-1}-\chi^{-1}$ for
+the channels summed over orbitals (Eq.~(8) of the paper):
+$\uparrow\uparrow$ (\code{fxc\_11}), $\downarrow\downarrow$
+(\code{fxc\_44}), $\downarrow\uparrow$ and $\uparrow\downarrow$
+(\code{fxc\_23}, \code{fxc\_32}, original naming) and the charge channel
+$\chi_{\uparrow\uparrow}+\chi_{\downarrow\downarrow}$ (\code{fxc\_tot});
+with \code{write\_orbital} also per orbital (\code{fxc\_*\_orb}$l$). Any
+number of orbitals is allowed. Eq.~(7) of the paper is written
+$f=\chi^{-1}-\chi_0^{-1}$ because $\chi$ is defined there with the
+opposite sign.
+
+\subsection{Real-time TDDFT: module \code{bee\_tddft}}
+\paragraph{Equation of motion.} For the band window
+$l,m\in[$\code{band\_min},\code{band\_max}$]$ and each k-point,
 \begin{align}
-G_{m\sigma}(\omega)&=\Delta\epsilon\sum_\epsilon
-\frac{D_{m\sigma}(\epsilon)}{\omega+\mu-\epsilon-\Sigma_{m\sigma}(\omega)+i\delta},
-\qquad
-G^0_{m\sigma}(\omega)=\text{same with }\mu_0,\ \Sigma=0,\\
-\chi_{\sigma\sigma'}(\Omega)&=\frac{\Delta\omega}{2\pi}
-\sum_{\omega\ge0}\sum_m G_{m\sigma}(\Omega+\omega)G_{m\sigma'}(\omega),\\
-f_{xc}(\Omega)&=\chi_0^{-1}(\Omega)-\chi^{-1}(\Omega).
+i\frac{\partial\rho^{lm}_\bk}{\partial t}&=[H_\bk(t),\rho_\bk]^{lm}
+-i\Gamma_{lm}\rho^{lm}_\bk,\qquad \Gamma_{lm}=\frac{1-\delta_{lm}}{T_2},\\
+H_\bk(t)&=\mathrm{diag}(\epsilon_{l\bk}+\Delta\,\theta_{l>n_{\rm occ}})
++c\,F(t)\,M_\bk+B_\bk(t),
 \end{align}
-Channels: $\uparrow\uparrow$ (\code{fxc\_11}), $\downarrow\downarrow$
-(\code{fxc\_44}), spin flip (\code{fxc\_23}, \code{fxc\_32}) and charge
-$\chi_{\uparrow\uparrow}+\chi_{\downarrow\downarrow}$ (\code{fxc\_tot}).
-Outside the self-energy window $G=1/\omega$.
-\guess{the bubble keeps only $\omega\ge0$, standing in for the Fermi
-factors of the exact real-axis bubble.}
-\code{copy\_to}/\code{copy\_from} replace one $(m,\sigma)$ channel of $G$
-by another (original: orbital 5 down $\leftarrow$ orbital 3 down).
-The frequency grid is taken as $\omega_k=k\,\Delta\omega$.
+with the scissor $\Delta$ (\code{scissor}) on the conduction bands and
+$c=$\code{coupling}. The field term depends on \code{gauge}:
+\begin{itemize}
+\item \code{'length'} (default; Alam \emph{et al.}, PRB 106, 235124):
+$F=E(t)$, $M=\hat{\mathbf e}\cdot\mathbf D_\bk$ with the Hermitian dipole
+(interband Berry connection) $\mathbf D$
+(\code{dipole\_kind='position'}).
+\item \code{'velocity'} (Eq.~(7) of the code notes): $F=A(t)$,
+$M=i\hat{\mathbf e}\cdot\mathbf D_\bk$ with
+$\mathbf D=\langle l|\nabla|m\rangle$ anti-Hermitian
+(\code{'nabla'}), or $\mathbf D=i\mathbf p$ from a momentum file
+(\code{'momentum'}).
+\item \code{'legacy'}: $F=A(t)$, $M=i\hat{\mathbf e}\cdot\mathbf D$ with
+$D^{cv}=(D^{vc})^*$, as in \code{BEE\_TDDFT\_model.f90}; $M$ is then
+anti-Hermitian and $\mathrm{Tr}\rho$ is not conserved.
+\end{itemize}
+In the first two cases $H$ is Hermitian, so $\rho$ stays Hermitian and
+$\mathrm{Tr}\,\rho_\bk$ is conserved (checked at run time). Written out in
+the $(v,c)$, $(c,c)$, $(v,v)$ blocks and the diagonal, the commutator
+gives Eqs.~(10)--(15) of the code notes. $\rho_\bk(0)=\mathrm{diag}(1$ for
+$l\le n_{\rm occ}$, $0$ otherwise$)$.
+
+\paragraph{Many-body term (Eqs.~(8)--(9)).}
+\begin{equation}
+B^{lm}_\bk(t)=\sum_{\bp,ab}G^{lm,ab}_{\bk\bp}U^{ab}_\bp(t)w_\bp,\qquad
+U_\bp(t)=\int_0^tdt'\,f_{xc}(t-t')\,[\rho_\bp(t')-\rho_\bp(0)].
+\end{equation}
+\code{fxc\_mode='none'}: $B=0$ (as in the original run, where $G$ was set
+to 0). \code{'adiabatic'}: $f_{xc}(t)=f_0\delta(t)$, $U=f_0\,\delta\rho$
+evaluated at every Runge--Kutta stage, $f_0=\mathrm{Re}f_{xc}(\omega=0)$
+from \code{fxc\_file} (output of \code{calculation='fxc'}) or
+\code{fxc\_static}, plus \code{fxc\_shift} (the original code used
+$f_0-U_{\rm eff}$). \code{'memory'}: $f_{xc}(t)=\mathrm{Re}\frac1{2\pi}\int
+d\omega\,f_{xc}(\omega)e^{-i\omega t}$ on \code{n\_memory} steps,
+\begin{equation}
+U_\bp(t_n)=\Delta t\sum_{j=0}^{N_m-1}c_jf_{xc}(t_j)\,\delta\rho_\bp(t_{n-j}),
+\quad c_0=\tfrac12,\ c_{j>0}=1,
+\end{equation}
+updated once per step (first order in $\Delta t$ for the memory part),
+plus \code{fxc\_shift}$\cdot\delta\rho$ instantaneously. $G$ is read from
+\code{g\_file} (written by \code{kernels='G'}).
+
+\paragraph{Field.} $E(t)=E_0\,s(t-t_c)\cos[\omega_0(t-t_c)]$ with
+$s=\cos^2(\pi x/2\tau)$ for $|x|\le\tau$ (\code{'cos2'}, original),
+$e^{-x^2/\tau^2}$ (\code{'gaussian'}) or $\mathrm{sech}^2(x/\tau)$
+(\code{'sech2'}); $A(t)=-\int_0^tE\,dt'$ (trapezoid on half steps).
+Polarisation $\hat{\mathbf e}=\cos\phi\,\mathbf e_1+\sin\phi\,\mathbf e_2$
+for \code{n\_phi} angles in $[\phi_{\min},\phi_{\max}]$ (original:
+$\mathbf e_1=\hat y$, $\mathbf e_2=\hat z$, 19 angles from 0 to
+90$^\circ$). Every angle is a separate propagation.
+
+\paragraph{Propagation.} Classical Runge--Kutta 4 (\code{'rk4'}) with
+$E$/$A$ at the half steps, or Heun's predictor-corrector
+(\code{'heun'}, the scheme of the original code). k-points are split over
+MPI ranks; with $B\neq0$ the deviations $\delta\rho$ of all k-points are
+summed over ranks at every stage.
+
+\paragraph{Observables (Eqs.~(16)--(19)).} Per time step:
+$n_c=\sum_\bk w_\bk\sum_{l>n_{\rm occ}}\rho^{ll}_\bk$, $n_v$ likewise;
+\begin{equation}
+\mathbf J_{\rm intra}=\sum_\bk w_\bk\sum_l\mathbf v_{l\bk}
+[\rho^{ll}_\bk-\rho^{ll}_\bk(0)],
+\end{equation}
+with $\mathbf v$ from \code{velocity\_file} (or, in the velocity gauge
+with \code{dipole\_elements='all'}, $\mathbf v_l=\mathrm{Re}(-i\mathbf
+D^{ll})$). Interband (\code{current='trace'}):
+$\mathbf P=\sum_\bk w_\bk\sum_{l\neq m}\rho^{ml}_\bk\mathbf D^{lm}_\bk$
+and $\mathbf J_{\rm inter}=d\mathbf P/dt$ (length gauge), or
+$\mathbf J_{\rm inter}=\sum_\bk w_\bk\sum_{l\neq m}\rho^{ml}_\bk
+(-i\mathbf D^{lm}_\bk)$ (velocity gauge). \code{current='eq19'} uses
+Eq.~(19) literally, $\mathbf P=\sum_\bk w_\bk\sum_{l\neq m}
+2\,\mathrm{Re}(\mathbf D^{lm}_\bk\rho^{lm}_\bk)$, and
+$\mathbf J=d\mathbf P/dt$ (central differences). Spectrum (Eq.~(16)):
+$I(\omega)=|\hat{\mathbf e}\cdot\mathbf J(\omega)|^2$ and also
+$|\mathbf J(\omega)|^2$, $\mathbf J=\mathbf J_{\rm intra}+\mathbf
+J_{\rm inter}$, via \code{bee\_fft}.
+
+\paragraph{Subroutines.} \code{run\_tddft} (driver, loop over angles),
+\code{step} (one RK4/Heun step), \code{deriv} ($d\rho/dt$ for the local
+k-points), \code{b\_term}, \code{memory\_update}, \code{observables},
+\code{write\_time} (\code{tddft\_time.dat}), \code{write\_spectrum}
+(\code{tddft\_spectrum.dat}, \code{tddft\_harmonics.dat}: $I$ at
+$N\omega_0$), \code{setup\_field} (\code{tddft\_field.dat}),
+\code{read\_band\_energies} (pw.x blocks introduced by
+``\code{bands (ev)}'' or a table), \code{read\_dipoles} (upper triangle of
+the window from \code{dipole\_file}; real or \code{(re,im)} values; the
+lower triangle from the symmetry of \code{dipole\_kind}),
+\code{set\_velocities}, \code{setup\_interaction} ($G$, $f_{xc}$, memory
+kernel).
+
+\paragraph{Validation.} On a 3-band, 3-k-point model with random complex
+dipoles, both gauges, with and without the $B$ term, agree with an
+independent NumPy RK4 solver to the printed precision ($10^{-9}$
+relative); trace and Hermiticity are conserved to $10^{-15}$; 2, 3 and 4
+MPI ranks give results identical to the serial run; the FFT agrees with
+NumPy to $10^{-10}$.
 
 %======================================================================
-\section{Validation against the original codes}
+\section{Validation}
 \begin{tabular}{lll}
 \toprule
 mode & reference & largest difference \\
 \midrule
-\code{trion}   & \code{Eq0} of the original run & $1.3\times10^{-7}$ eV \\
-\code{exciton} & \code{eigenvalues\_new.f90} (Eq0, spectra) & $3\times10^{-9}$ (relative) \\
-\code{kernel}  & \code{F\_tr\_kq\_local.f}, \code{F\_tr\_kq\_LR.f}, \code{w\_kq.f} & $\sim10^{-8}$ relative$^*$ \\
-\code{dmft}    & \code{DMFT\_MO\_IPT\_Matsubara\_bulk\_eps.f90} & $4\times10^{-12}$ \\
-\code{fxc}     & \code{fxc.f90} & $2\times10^{-10}$ \\
+\code{trion}, \code{weighting='legacy'} & \code{Eq0} of the original run & $1.3\times10^{-7}$ eV \\
+\code{trion}, \code{'symmetric'} vs \code{'general'} & each other & $<10^{-8}$ eV \\
+\code{exciton}, legacy options & \code{eigenvalues\_new.f90} & $3\times10^{-9}$ (relative) \\
+\code{kernel}, \code{xc\_form='legacy'} & \code{F\_tr\_kq\_*.f}, \code{w\_kq.f} & $\sim10^{-8}$ relative$^*$ \\
+\code{kernel}, standard xc & high-precision numerics & $10^{-15}$ \\
+\code{kernel}, images, $G$ & direct NumPy evaluation & $10^{-15}$ \\
+\code{density} & analytic density & $O(h^2)$ as expected \\
+\code{dmft} & \code{DMFT\_MO\_IPT\_Matsubara\_bulk\_eps.f90} & $4\times10^{-12}$ \\
+\code{fxc}, \code{'positive'} & \code{fxc.f90} without the orbital-5 line & $8\times10^{-11}$ \\
+\code{tddft} & independent NumPy solver & $10^{-9}$ relative \\
 \bottomrule
 \end{tabular}
 
 \noindent$^*$ The original codes declare the lattice vectors with
-single-precision literals (\code{6.0103} instead of \code{6.0103d0});
-BEE uses double precision.
+single-precision literals; BEE uses double precision.
 
-\section{Changes with respect to the original codes}
+%======================================================================
+\section{Changes with respect to the original codes}\label{sec:changes}
+\subsection*{Corrections (new defaults; old behaviour available where useful)}
 \begin{itemize}
-\item Hard-coded sizes, file names and physical parameters became input
-keywords; arrays are allocated at run time.
-\item \code{implicit real*8 a-z} (a compiler extension) and
-\code{implicit real} (single precision in \code{w\_kq.f}) are replaced by
-\code{implicit none} and \code{real(dp)}.
-\item The original programs opened data files on units 1--9; unit 6 is
-standard output, so screen output went into a data file. BEE uses
-\code{newunit}.
-\item The unused $C(\mathbf G)$, $\mathbf G$ and band-energy arrays and the
-per-point screen output of $\psi$ were removed.
-\item \code{fxc.f90} read \code{Sigma\_MF\_U2\_nw\_300} with a layout
-different from the one written by the DMFT code; the value was not used and
-the read was removed.
+\item \textbf{Brillouin-zone weights} (\code{eigenvalues\_trion.f},
+\code{eigenvalues\_new.f90}): $KD$ was diagonalised as if it were
+Hermitian. Exact treatment by default; \code{weighting='legacy'} keeps
+the old result. This removes the $-0.11$\,eV bound state of the
+reference trion data.
+\item \textbf{GGA kernels}: the original assembly
+$f=f^{\rm LDA}F-2V_xF''G+E_xF''''G^2-E_xF''H$ does not reduce to the
+gradient expansion (for $F=1+\mu s^2$ it gives $1-5\mu s_o^2$ and no
+Laplacian term). Replaced by the consistent local kernel above.
+\item \textbf{PW91}: the enhancement factor was evaluated at the
+original $s_o=s/2$ (PBE was correct because its constant $4\beta\pi^2/3$
+compensates). Now standard $s$.
+\item \textbf{PW92}: $\ln[1+A/(2G)]$ instead of $\ln[1+1/(2AG)]$, and
+the kernel lacked $2\,d\epsilon_c/dn$. Now the full
+$\partial^2(n\epsilon_c)/\partial n^2$.
+\item \textbf{Slater}: four times the PGG kernel ($-2$ instead of
+$-\frac12$). Now PGG.
+\item \textbf{density.f90}: the ``Laplacian'' was
+$n_{xx}^2+n_{yy}^2+n_{zz}^2$ instead of $n_{xx}+n_{yy}+n_{zz}$, and
+forward (first-order) differences were used. Replaced by
+\code{calculation='density'}. Density files made with \code{density.f90}
+should be regenerated before using GEA, PW91 or PBE.
+\item \textbf{fxc.f90}: $G$ of orbital 5, spin down, was replaced by
+orbital 3 (removed); the bubble used only $\omega'\ge0$ (option).
+\item \textbf{BEE\_TDDFT\_model.f90}: (i) sign typos ``\code{...-}'' at a
+line end followed by ``\code{-dipole...}'' turn $-$ into $+$ in the
+commutator sums (\code{sum\_2\_1}, \code{sum\_3\_1} and the $B$ terms);
+(ii) \code{Ueff} in the $\rho_{vc}$ equation is undefined (the parameter
+is \code{U\_eff}), so it is 0; (iii) $D^{cv}=(D^{vc})^*$ with
+$iA\,D$ is not Hermitian, and occupations above 1 were cut by hand;
+(iv) the k-points, \code{energy\_full}, \code{fxc\_0} and \code{i\_spin}
+were not read or not set; (v) \code{rho\_vv\_1\_m1\_1} was assigned to
+itself; (vi) only the $cv$ interband current entered $J$; (vii) unit 6
+(screen) was opened as a data file; (viii) the FFT routines
+\code{four1}/\code{fft} came from \emph{Numerical Recipes}, whose licence
+does not allow redistribution, and are replaced by \code{bee\_fft}.
+(ix) \guess{the scissor was written as $\epsilon_v-\epsilon_c+2.28$\,eV,
+which lowers the gap; the comment suggests $+0.56$\,eV (2.02 -- 1.46);
+BEE adds \code{scissor} to the conduction bands.}
 \end{itemize}
+\subsection*{Structure}
+\begin{itemize}
+\item Hard-coded sizes, file names and parameters became input keywords;
+arrays are allocated at run time; \code{implicit none} and
+\code{real(dp)} everywhere; files opened with \code{newunit}.
+\item The unused $C(\mathbf G)$, $\mathbf G$ and band-energy arrays and the
+per-point screen output were removed.
+\end{itemize}
+
+%======================================================================
+\section*{References}
+\begin{enumerate}
+\item V. Turkowski, N. Ud Din and T. S. Rahman, Time-dependent
+density-functional theory and excitons in bulk and two-dimensional
+semiconductors, Computation \textbf{5}, 39 (2017).
+\item N. Ud Din, V. Turkowski and T. S. Rahman, Excited states in
+hydrogenated single-layer MoS$_2$, J. Phys.: Condens. Matter \textbf{33},
+075201 (2020).
+\item A. Ramirez-Torres, V. Turkowski and T. S. Rahman, Time-dependent
+density-matrix functional theory for trion excitations: application to
+monolayer MoS$_2$, Phys. Rev. B \textbf{90}, 085419 (2014).
+\item V. Turkowski, A. Kabir, N. Nayyar and T. S. Rahman, Dynamical
+mean-field theory for molecules and nanostructures, J. Chem. Phys.
+\textbf{136}, 114108 (2012).
+\item V. Turkowski and T. S. Rahman, Nonadiabatic exchange-correlation
+kernel for strongly correlated materials, J. Phys.: Condens. Matter
+\textbf{29}, 455601 (2017).
+\item S. R. Acharya, V. Turkowski, G. P. Zhang and T. S. Rahman,
+Ultrafast electron correlations and memory effects at work: femtosecond
+demagnetization in Ni, Phys. Rev. Lett. \textbf{125}, 017202 (2020).
+\item D. Alam, N. Ud Din, M. Chini and V. Turkowski, Electron-electron
+interactions and high-order harmonics in solids, Phys. Rev. B
+\textbf{106}, 235124 (2022).
+\item M. E. Casida, in \emph{Recent Advances in Density Functional
+Methods}, Part I, ed. D. P. Chong (World Scientific, 1995), p.~155.
+\item M. Petersilka, U. J. Gossmann and E. K. U. Gross, Excitation
+energies from time-dependent density-functional theory, Phys. Rev. Lett.
+\textbf{76}, 1212 (1996).
+\item J. P. Perdew and Y. Wang, Accurate and simple analytic
+representation of the electron-gas correlation energy, Phys. Rev. B
+\textbf{45}, 13244 (1992).
+\item J. P. Perdew, J. A. Chevary, S. H. Vosko, K. A. Jackson,
+M. R. Pederson, D. J. Singh and C. Fiolhais, Phys. Rev. B \textbf{46},
+6671 (1992) (PW91).
+\item J. P. Perdew, K. Burke and M. Ernzerhof, Generalized gradient
+approximation made simple, Phys. Rev. Lett. \textbf{77}, 3865 (1996).
+\item H. Kajueter and G. Kotliar, New iterative perturbation scheme for
+lattice models with arbitrary filling, Phys. Rev. Lett. \textbf{77}, 131
+(1996).
+\item P. Giannozzi \emph{et al.}, QUANTUM ESPRESSO: a modular and
+open-source software project for quantum simulations of materials,
+J. Phys.: Condens. Matter \textbf{21}, 395502 (2009); \textbf{29}, 465901
+(2017).
+\end{enumerate}
 
 \end{document}

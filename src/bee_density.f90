@@ -1,0 +1,151 @@
+!> calculation = 'density'  (and density_source = 'psi' in 'kernel')
+!>
+!> Ground-state density and its derivatives on the real-space grid from
+!> the occupied QE wavefunctions (replaces the separate density.f90):
+!>   n(r)       = sum_k w(k) sum_{v<=n_occ} |psi_vk(r)|^2
+!>   gamma(r,r')= sum_k w(k) sum_{v<=n_occ} psi_vk(r) psi*_vk(r')
+!>   n_nl(r,r') = |gamma(r,r')|^2            (Slater/PGG kernel)
+!> QE weights sum to 2 for a spin-unpolarised run, so n and gamma include
+!> both spins. Derivatives use periodic central differences along the
+!> grid directions and the exact metric of the (possibly non-orthogonal)
+!> cell, with b_i the reciprocal vectors (a_i . b_j = delta_ij):
+!>   grad n = sum_i b_i dn/du_i,  lap n = sum_ij (b_i . b_j) d2n/du_i du_j
+module bee_density
+   use bee_kinds
+   use bee_variables
+   use bee_parallel
+   use bee_io, only: open_new
+   use bee_qe
+   implicit none
+   private
+   public :: run_density, density_from_psi, density_derivatives, &
+             density_nonlocal
+
+contains
+
+   subroutine run_density()
+      type(qe_grid) :: g
+      real(dp),    allocatable :: wk(:), rho(:), grad(:), lap(:), rho_nl(:,:)
+      complex(dp), allocatable :: psi(:,:,:)
+      integer :: u, ir, jr, i
+
+      call grid_setup(n1, n2, n3, a1, a2, a3, g)
+      allocate(wk(nk), psi(g%nr, n_occ, nk), rho(g%nr), grad(g%nr), lap(g%nr))
+      call read_weights(weight_file, nk, wk)
+      call read_psi_bands(psi_file, g, nk, nbnd_file, [(i, i = 1, n_occ)], psi)
+      call density_from_psi(g, psi, wk, rho)
+      call density_derivatives(g, rho, grad, lap)
+
+      if (ionode) then
+         write(stdout,'(a,f14.6)') ' sum of k-point weights   =', sum(wk)
+         write(stdout,'(a,f14.6)') ' electrons in the cell    =', g%dv*sum(rho)
+         u = open_new(density_file)
+         do ir = 1, g%nr
+            write(u,'(3es24.15e3)') rho(ir), grad(ir), lap(ir)
+         end do
+         close(u)
+         write(stdout,'(a)') ' written '//trim(density_file)// &
+                             '  (columns: n, |grad n|, lap n)'
+      end if
+
+      if (write_nonloc) then
+         allocate(rho_nl(g%nr, g%nr))
+         call density_nonlocal(g, psi, wk, rho_nl)
+         if (ionode) then
+            u = open_new(density_nonloc_file)
+            do ir = 1, g%nr
+               do jr = 1, g%nr
+                  write(u,'(es24.15e3)') rho_nl(jr, ir)
+               end do
+            end do
+            close(u)
+            write(stdout,'(a)') ' written '//trim(density_nonloc_file)
+         end if
+      end if
+   end subroutine run_density
+
+   !> n(r) = sum_k w(k) sum_v |psi(r,v,k)|^2
+   subroutine density_from_psi(g, psi, wk, rho)
+      type(qe_grid), intent(in)  :: g
+      complex(dp),   intent(in)  :: psi(:,:,:)
+      real(dp),      intent(in)  :: wk(:)
+      real(dp),      intent(out) :: rho(g%nr)
+      integer :: ik, iv
+      rho = 0.0_dp
+      do ik = 1, size(psi,3)
+         do iv = 1, size(psi,2)
+            rho = rho + wk(ik)*(real(psi(:,iv,ik))**2 + aimag(psi(:,iv,ik))**2)
+         end do
+      end do
+   end subroutine density_from_psi
+
+   !> |grad n| and lap n by periodic central differences.
+   subroutine density_derivatives(g, rho, grad, lap)
+      type(qe_grid), intent(in)  :: g
+      real(dp),      intent(in)  :: rho(g%nr)
+      real(dp),      intent(out) :: grad(g%nr), lap(g%nr)
+      real(dp) :: b(3,3), m(3,3), d1(3), d2(3,3), h(3), gv(3)
+      integer  :: i1, i2, i3, i, j, ir, nn(3), c(3), e(3,3)
+      b  = reciprocal_vectors(g)
+      m  = matmul(transpose(b), b)                ! m(i,j) = b_i . b_j
+      nn = [g%n1, g%n2, g%n3]
+      h  = 1.0_dp/real(nn, dp)                    ! fractional step
+      e  = 0
+      do i = 1, 3
+         e(i,i) = 1
+      end do
+      do i1 = 1, g%n1
+         do i2 = 1, g%n2
+            do i3 = 1, g%n3
+               c  = [i1, i2, i3]
+               ir = grid_index(g, i1, i2, i3)
+               do i = 1, 3
+                  d1(i) = (at(c + e(:,i)) - at(c - e(:,i)))/(2.0_dp*h(i))
+                  d2(i,i) = (at(c + e(:,i)) - 2.0_dp*rho(ir) + at(c - e(:,i)))/h(i)**2
+                  do j = i + 1, 3
+                     d2(i,j) = (at(c + e(:,i) + e(:,j)) - at(c + e(:,i) - e(:,j)) &
+                              - at(c - e(:,i) + e(:,j)) + at(c - e(:,i) - e(:,j))) &
+                              /(4.0_dp*h(i)*h(j))
+                     d2(j,i) = d2(i,j)
+                  end do
+               end do
+               gv = matmul(b, d1)
+               grad(ir) = sqrt(gv(1)**2 + gv(2)**2 + gv(3)**2)
+               lap(ir)  = sum(m*d2)
+            end do
+         end do
+      end do
+   contains
+      !> density at grid point c (periodic wrap-around)
+      real(dp) function at(cc)
+         integer, intent(in) :: cc(3)
+         integer :: w(3)
+         w = modulo(cc - 1, nn) + 1
+         at = rho(grid_index(g, w(1), w(2), w(3)))
+      end function at
+   end subroutine density_derivatives
+
+   !> n_nl(r',r) = |gamma(r,r')|^2, columns r split over ranks.
+   subroutine density_nonlocal(g, psi, wk, rho_nl)
+      type(qe_grid), intent(in)  :: g
+      complex(dp),   intent(in)  :: psi(:,:,:)
+      real(dp),      intent(in)  :: wk(:)
+      real(dp),      intent(out) :: rho_nl(g%nr, g%nr)
+      complex(dp), allocatable :: phi(:,:), gam(:,:)
+      integer :: nb, ik, r0, r1
+      nb = size(psi,2)
+      allocate(phi(g%nr, nb*size(psi,3)))
+      do ik = 1, size(psi,3)
+         phi(:, (ik-1)*nb+1:ik*nb) = sqrt(wk(ik))*psi(:,:,ik)
+      end do
+      call para_range(1, g%nr, r0, r1)
+      rho_nl = 0.0_dp
+      if (r1 >= r0) then
+         allocate(gam(g%nr, r0:r1))
+         gam = matmul(phi, conjg(transpose(phi(r0:r1,:))))
+         rho_nl(:, r0:r1) = real(gam)**2 + aimag(gam)**2
+      end if
+      call para_sum(rho_nl)
+   end subroutine density_nonlocal
+
+end module bee_density

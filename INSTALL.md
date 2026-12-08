@@ -5,17 +5,17 @@
 * A Fortran 2008 compiler: Intel `ifx` (oneAPI 2024 or newer) or GNU `gfortran` 9 or newer
 * LAPACK (Intel MKL, OpenBLAS or reference LAPACK/BLAS)
 * MPI (optional): Intel MPI 2021 or Open MPI / MPICH
-* GNU make 3.82 or newer
+* GNU make
 
 ## 1. Intel compilers and Intel MPI (recommended on the cluster)
 
     module purge
     module load intel/2024.2 impi/2021.15
     which mpiifx ifx                  # both must be found
-    git clone https://github.com/<ORG>/BEE.git
+    git clone https://github.com/Talat-UCF/BEE.git
     cd BEE
     make                              # mpiifx + MKL, optimised
-    make check                        # must print TEST PASSED
+    make check                        # must print TEST PASSED twice
 
 The executable is `bin/bee.x`.
 
@@ -59,10 +59,10 @@ To use another LAPACK, for example OpenBLAS:
 The input file name is the first argument (default `bee.in`). Data files
 are looked up relative to the directory where `bee.x` runs.
 
-What is parallel (MPI): the grid sums of `kernel`, the Matsubara and real
-frequency loops of `dmft` and `fxc`. The `exciton` and `trion` steps
-diagonalise an nk x nk matrix and run in serial (even under `mpirun`, only
-rank 0 writes).
+What is parallel (MPI): the grid sums of `density` and `kernel`, the
+Matsubara and real frequency loops of `dmft` and `fxc`, and the k-points of
+`tddft`. The `exciton` and `trion` steps diagonalise an nk x nk matrix and
+run in serial (even under `mpirun`, only rank 0 writes).
 
 Example SLURM script:
 
@@ -80,9 +80,12 @@ Example SLURM script:
 
 * `mpiifx: command not found`: load `impi/2021.15` after `intel/2024.2`,
   or use `make FC="mpiifort -fc=ifx"`.
-* Undefined reference to `zheev_`: the LAPACK link line is missing; set
-  `LAPACK=...`.
+* Undefined reference to `zheev_` or `zgeev_`: the LAPACK link line is
+  missing; set `LAPACK=...`.
 * Segmentation fault right at the start of `kernel` on large grids: the
   Intel build already uses `-heap-arrays`; also try `ulimit -s unlimited`.
 * `make check` fails: run `make BUILD=debug check` and send
-  `examples/trion/bee.out` with the issue.
+  `examples/trion/bee.out` and `examples/trion/bee_legacy.out` with the issue.
+* Memory: `kernel` with `Slater` or `density_source = 'psi'` keeps
+  n(r,r') (nr x nr reals, 200 MB for 10x10x50) on every rank; `G` needs
+  (nb^2 nk)^2 complex numbers.

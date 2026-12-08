@@ -1,9 +1,10 @@
 # BEE: Binding Energies and Excitations
 
 BEE computes **exciton and trion binding energies** (static properties) and
-**dynamical response quantities** (DMFT self-energies and frequency-dependent
-exchange-correlation kernels) of solids. Its inputs come from a
-**Quantum ESPRESSO** plane-wave calculation.
+**dynamical response** (DMFT self-energies, frequency-dependent
+exchange-correlation kernels and real-time TDDFT for high-harmonic
+generation) of solids. Its inputs come from a **Quantum ESPRESSO**
+plane-wave calculation.
 
 BEE is developed by Talat S. Rahman research group at the University of Central
 Florida (UCF) and is distributed under the GNU General Public License v3.0
@@ -17,19 +18,19 @@ One executable, `bee.x`. The `calculation` keyword selects the task:
 
 | `calculation` | Type     | What it does |
 |---------------|----------|--------------|
-| `kernel`      | static   | Builds the electron-hole kernel matrices F(k,q) on the k-mesh from the QE wavefunctions: `local`, `LDA`, `GEA`, `PW91`, `PBE`, `corr` (PW92 correlation), long-range `LR`, `Slater`, and the electron-electron term `W` for trions. |
-| `exciton`     | static   | Solves the two-particle (Casida / Bethe-Salpeter-type, Tamm-Dancoff) eigenproblem with the hole fixed at `k_ref`. Gives exciton energies and eigenvectors, and optionally model absorption and emission spectra. |
-| `trion`       | static   | Like `exciton`, plus the repulsion `W` with a second electron. Gives trion binding energies. |
+| `density`     | static   | Ground-state density n(r), \|grad n\|, lap n and the two-point density \|gamma(r,r')\|^2 on the real-space grid, from the occupied QE wavefunctions. |
+| `kernel`      | static   | Electron-hole kernel matrices F(k,q) from the QE wavefunctions: `local`, `LDA`, `GEA`, `PW91`, `PBE` (exchange), `corr` (PW92 correlation), long-range `LR` (f = -alpha/q^2), `Slater` (PGG exchange), the trion electron-electron term `W`, and the TDDFT interaction tensor `G`. Pairs are fixed-hole (`trion`) or vertical (`exciton`). |
+| `exciton`     | static   | Two-particle (Casida, Tamm-Dancoff) eigenproblem on the k-mesh with exact treatment of the k-point weights. Exciton energies, eigenvectors, model absorption and emission spectra. |
+| `trion`       | static   | Like `exciton`, plus the repulsion `W` with a second electron. Trion binding energies. |
 | `dmft`        | dynamics | Single-site DMFT on the Matsubara axis with the IPT impurity solver, for one correlated site of a supercell (DOS from QE). |
-| `fxc`         | dynamics | Frequency-dependent xc kernel f_xc(omega) from a real-frequency self-energy, through f_xc = 1/chi0 - 1/chi, in the up-up, down-down, spin-flip and charge channels. |
+| `fxc`         | dynamics | Frequency-dependent xc kernel f_xc(omega) = 1/chi0 - 1/chi from a real-frequency self-energy, in the up-up, down-down, spin-flip and charge channels, for any number of orbitals. |
+| `tddft`       | dynamics | Real-time propagation of the band density matrix in a laser pulse (length or velocity gauge, optional DMFT-based xc term), currents and high-harmonic spectra versus polarisation angle. |
 
-Typical workflow for static properties:
+Typical workflows:
 
-    QE (pw.x + post-processing)  ->  bee.x (kernel)  ->  bee.x (exciton | trion)
-
-Typical workflow for dynamics:
-
-    QE projected DOS  ->  bee.x (dmft)  ->  real-frequency Sigma  ->  bee.x (fxc)
+    static : QE (pw.x) -> psi on grid -> bee.x density -> bee.x kernel -> bee.x exciton | trion
+    DMFT   : QE projected DOS -> bee.x dmft -> real-frequency Sigma -> bee.x fxc
+    HHG    : QE energies + dipoles [-> bee.x kernel (G) + bee.x fxc] -> bee.x tddft
 
 ## Quantum ESPRESSO interface and plane-wave basis
 
@@ -40,26 +41,26 @@ point dV = Omega/(n1 n2 n3)). The singular r = r' term of 1/|r-r'| is replaced
 by its integral over a sphere of volume dV. Codes that use localized basis
 sets (Gaussian or numerical orbitals) are not supported at present.
 
-All reading of QE-derived data lives in one module, `src/bee_qe.f90`.
+All reading of QE-derived data lives in `src/bee_qe.f90` (and, for TDDFT,
+in `src/bee_tddft.f90`).
 
 | File (input keyword) | Content | Origin |
 |----------------------|---------|--------|
-| `energy_file`  | E(k), one value per k-point (Hartree or eV) | from QE band energies *(to confirm)* |
-| `weight_file`  | `kx ky kz w(k)`, k-points and weights (weights sum to 2, spin) | from QE k-point list *(to confirm)* |
-| `psi_file`     | psi_nk(r) on the real-space grid, loops k, band, i1, i2, i3 | **reconstructed** from the QE plane-wave coefficients *(to confirm)* |
-| `density_file` | n(r), \|grad n\|(r), lap n(r) on the grid | n from QE; derivatives **reconstructed** *(to confirm)* |
-| `density_nonloc_file` | n(r,r') on all pairs of grid points | **reconstructed** from the occupied orbitals *(to confirm)* |
-| `dos_file` (dmft, fxc) | orbital- and spin-projected DOS | from QE `projwfc.x` *(to confirm)* |
-| `sigma_file` (fxc) | real-frequency self-energy | from DMFT + analytic continuation *(to confirm)* |
-
-> The scripts that produce the reconstructed quantities are not yet part of
-> this repository.
+| `energy_file`  | DFT conduction-band energies eps_c(k), one per k-point (Hartree or eV) | extracted from the QE data directory (`pw.x`) |
+| `energy_v_file` (optional) | valence-band energies eps_v(k) | extracted from the QE data directory |
+| `weight_file`  | `kx ky kz w(k)` (weights sum to 2, spin) | QE output |
+| `psi_file`     | psi_nk(r) on the real-space grid, loops k, band, i1, i2, i3 | **reconstructed** from the QE plane-wave coefficients by a separate script (to be added) |
+| `density_file`, `density_nonloc_file` | n, \|grad n\|, lap n; \|gamma(r,r')\|^2 | computed by BEE (`calculation = 'density'`) |
+| `band_energy_file` (tddft) | all band energies, `pw.x` output blocks or a table (eV) | QE output |
+| `dipole_file` (tddft) | dipole matrix elements D_lm(k) | from the QE wavefunctions |
+| `dos_file` (dmft, fxc) | orbital- and spin-projected DOS | QE `projwfc.x` |
+| `sigma_file` (fxc) | real-frequency self-energy | DMFT + analytic continuation |
 
 ## Quick start
 
     module load intel/2024.2 impi/2021.15
     make                       # builds bin/bee.x with mpiifx and MKL
-    make check                 # regression test (trion binding energies)
+    make check                 # regression tests (trion binding energies)
     cd examples/trion
     mpirun -np 4 ../../bin/bee.x bee.in > bee.out
 
@@ -87,29 +88,48 @@ comments. Example (`examples/trion/bee.in`):
 | Group      | Used by                    | Main keywords |
 |------------|----------------------------|---------------|
 | `&control` | all                        | `calculation`, `verbosity` |
-| `&system`  | kernel, exciton, trion     | `nk`, `ik_ref`, `energy_file`, `energy_unit`, `weight_file` |
-| `&kernel`  | kernel                     | `psi_file`, `density_file`, `density_nonloc_file`, `kernels`, `n1 n2 n3`, `nbnd_file`, `iv`, `ic`, `a1 a2 a3` (bohr), `minimum_image` |
-| `&casida`  | exciton, trion             | `kernel_file`, `kernel_scale`, `epsilon`, `corr_file`, `x_corr`, `w_file`, `epsilon_ee`, `ee_spin_factor`, `weighting`, `spectra`, `oscillator`, `omega_*`, `gamma2` |
+| `&system`  | density, kernel, exciton, trion, tddft | `nk`, `ik_ref`, `energy_file`, `energy_v_file`, `energy_unit`, `weight_file` |
+| `&kernel`  | density, kernel            | `psi_file`, `kernels`, `pair_type`, `xc_form`, `n1 n2 n3`, `nbnd_file`, `iv`, `ic`, `a1 a2 a3` (bohr), `alpha_lr`, `minimum_image`, `image_shells`, `density_source`, `n_occ`, `write_nonloc`, `g_bands` |
+| `&casida`  | exciton, trion             | `kernel_file`, `kernel_scale`, `epsilon`, `corr_file`, `x_corr`, `w_file`, `epsilon_ee`, `ee_spin_factor`, `exciton_energy`, `weighting`, `spectra`, `oscillator`, `lineshape`, `broadening`, `omega_*` |
 | `&dmft`    | dmft                       | `dos_file`, `n_site`, `n_orb`, `n_eps`, `d_eps`, `dos_column_map`, `imp_site`, `n_corr`, `temperature`, `n_matsubara`, `u_start`, `u_step`, `n_u`, `j_over_u`, `mix`, `tol_sigma`, `update_mu`, `n_electrons` |
-| `&fxc`     | fxc                        | `dos_file`, `n_orb`, `n_eps`, `skip_cols`, `sigma_file`, `n_w`, `mu`, `mu0`, `delta`, `a_sr`, `a_si`, `copy_to`, `copy_from` |
+| `&fxc`     | fxc                        | `dos_file`, `n_orb`, `n_eps`, `skip_cols`, `sigma_file`, `n_w`, `mu`, `mu0`, `delta`, `a_sr`, `a_si`, `bubble_range`, `write_orbital` |
+| `&tddft`   | tddft                      | `band_energy_file`, `nbnd_total`, `band_min`, `band_max`, `n_occ`, `dipole_file`, `gauge`, `dipole_kind`, `scissor`, `t2`, `t_max`, `n_time`, `e_max`, `omega0`, `envelope`, `tau`, `t_center`, `pol_e1`, `pol_e2`, `n_phi`, `fxc_mode`, `g_file`, `fxc_file` |
 
 Every keyword, its default and its meaning are listed in
 `src/bee_variables.f90`. A run with `verbosity = 2` prints all parameters.
 Ready-to-edit inputs for each calculation are in `examples/`.
 
+### Choices that change results
+
+| Keyword | Default (standard) | Original codes |
+|---------|--------------------|----------------|
+| `weighting` (exciton, trion) | `'auto'`: exact treatment of the k-point weights | `'legacy'` |
+| `xc_form` (kernel) | `'standard'`: textbook GEA/PW91/PBE/PW92 kernels, PGG for Slater | `'legacy'` |
+| `oscillator`, `lineshape` | `'weighted'`, `'lorentzian'` | `'legacy'`, `'legacy'` |
+| `bubble_range` (fxc) | `'full'`: Eq. (10) of JPCM 29, 455601 | `'positive'` |
+| `gauge` (tddft) | `'length'` (E.D, Hermitian) | `'legacy'` (i A.D) |
+
+The legacy options exist only to reproduce published numbers. With the
+exact weighting the reference trion data has no state below E(k_ref);
+the -0.11 eV bound state of the original code comes from the weighting.
+See `docs/bee_subroutines.tex`, section "Changes with respect to the
+original codes".
+
 ## Output files
 
 | calculation | Files |
 |-------------|-------|
-| kernel  | `F_tr_kq_<name>.dat` and `W_kq.dat`: lines `i j (re,im)` |
+| density | `density.dat` (n, \|grad n\|, lap n), `density_nonloc.dat` |
+| kernel  | `F_tr_kq_<name>.dat` or `F_kq_<name>.dat`, `W_kq.dat`: lines `i j (re,im)`; `G_kp.dat`: `k p l m a b (re,im)` |
 | exciton, trion | `Eq0` (state, energy in eV relative to E(k_ref); negative = bound), `vectors`, `absorption_0`, `emission_0` |
 | dmft    | `Sigma_U<U>.dat`, `Sigma_MF_U<U>.dat`, `Gw_imp_U<U>.dat`, `dos_imp_up.dat`, `dos_imp_down.dat`, `norm` |
-| fxc     | `fxc_11`, `fxc_44`, `fxc_23`, `fxc_32`, `fxc_tot`: omega, Re, Im |
+| fxc     | `fxc_11`, `fxc_44`, `fxc_23`, `fxc_32`, `fxc_tot` (and `fxc_*_orbN`): omega, Re, Im |
+| tddft   | `tddft_field.dat`, `tddft_time.dat` (occupations and currents), `tddft_spectrum.dat`, `tddft_harmonics.dat` |
 
 ## Repository layout
 
     src/            Fortran sources (one module per file)
-    examples/       one input per calculation; examples/trion is the regression test
+    examples/       one input per calculation; examples/trion holds the regression tests
     docs/           bee_subroutines.tex: physics and numerics of every routine
     legacy/         the original stand-alone programs, kept for reference
     Makefile        build system (Intel or GNU, with or without MPI)
@@ -117,8 +137,10 @@ Ready-to-edit inputs for each calculation are in `examples/`.
 ## Documentation
 
 `docs/bee_subroutines.tex` describes what every module and subroutine does,
-the equations it implements and the numerical choices. Build it with
-`pdflatex bee_subroutines.tex`.
+the equations it implements and the numerical choices. The PDF is built
+by GitHub Actions on every push (Actions tab, workflow "docs", artifact
+`bee_subroutines-pdf`). To build it yourself: `pdflatex bee_subroutines.tex`
+(twice), or upload the file to Overleaf.
 
 ## Contributing
 
@@ -126,9 +148,24 @@ the equations it implements and the numerical choices. Build it with
 fork the repository. All changes reach `main` through a pull request that
 needs two approvals and a passing test. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## References
+
+Methods implemented in BEE:
+
+1. V. Turkowski, N. Ud Din and T. S. Rahman, "Time-dependent density-functional theory and excitons in bulk and two-dimensional semiconductors", Computation **5**, 39 (2017). (excitons, kernels)
+2. N. Ud Din, V. Turkowski and T. S. Rahman, "Excited states in hydrogenated single-layer MoS2", J. Phys.: Condens. Matter **33**, 075201 (2020). (excitons)
+3. A. Ramirez-Torres, V. Turkowski and T. S. Rahman, "Time-dependent density-matrix functional theory for trion excitations: application to monolayer MoS2", Phys. Rev. B **90**, 085419 (2014). (trions)
+4. V. Turkowski, A. Kabir, N. Nayyar and T. S. Rahman, "Dynamical mean-field theory for molecules and nanostructures", J. Chem. Phys. **136**, 114108 (2012). (DMFT)
+5. V. Turkowski and T. S. Rahman, "Nonadiabatic exchange-correlation kernel for strongly correlated materials", J. Phys.: Condens. Matter **29**, 455601 (2017). (fxc)
+6. S. R. Acharya, V. Turkowski, G. P. Zhang and T. S. Rahman, "Ultrafast electron correlations and memory effects at work: femtosecond demagnetization in Ni", Phys. Rev. Lett. **125**, 017202 (2020). (fxc, memory)
+7. D. Alam, N. Ud Din, M. Chini and V. Turkowski, "Electron-electron interactions and high-order harmonics in solids", Phys. Rev. B **106**, 235124 (2022). (TDDFT, HHG)
+
+Functionals and methods used inside BEE: Casida (1995); Petersilka, Gossmann and Gross, PRL 76, 1212 (1996) (PGG kernel); Perdew and Wang, PRB 45, 13244 (1992) (PW92); Perdew et al., PRB 46, 6671 (1992) (PW91); Perdew, Burke and Ernzerhof, PRL 77, 3865 (1996) (PBE); Kajueter and Kotliar, PRL 77, 131 (1996) (IPT interpolation); Giannozzi et al., J. Phys.: Condens. Matter 21, 395502 (2009) and 29, 465901 (2017) (Quantum ESPRESSO).
+
 ## Citing BEE
 
-If you use BEE in published work, please cite: *(reference to be added)*.
+If you use BEE in published work, please cite the references above that
+correspond to the calculations you ran.
 
 ## License
 

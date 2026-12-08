@@ -1,3 +1,4 @@
+!> @file bee_io.f90
 !> Generic file handling and the k-space kernel matrix format of BEE.
 !> Quantities coming from Quantum ESPRESSO are read in bee_qe.f90.
 module bee_io

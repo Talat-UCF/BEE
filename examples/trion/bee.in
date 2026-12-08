@@ -1,12 +1,13 @@
-! BEE input: trion binding energies (reference system, 217 k-points)
-! Reproduces the original eigenvalues_trion.f run (Eq0.ref).
+! BEE input: trion binding energies (reference system, 217 k-points).
+! Exact treatment of the k-point weights (weighting = 'auto').
+! bee_legacy.in in this folder reproduces the original eigenvalues_trion.f.
 &control
   calculation = 'trion'
 /
 &system
   nk          = 217
   ik_ref      = 217            ! hole (and second electron) at k-point 217
-  energy_file = 'energy'       ! Hartree
+  energy_file = 'energy'       ! DFT conduction-band energies, Hartree
   energy_unit = 'hartree'
   weight_file = 'weight.dat'
 /
@@ -16,6 +17,7 @@
   w_file         = 'W_kq.dat'
   epsilon_ee     = 0.2
   ee_spin_factor = 0.5
-  weighting      = 'column'
+  exciton_energy = 0.0         ! eV, E_exc of Eq. (4)
+  weighting      = 'auto'      ! symmetric if K is Hermitian, else general
   write_vectors  = .false.
 /

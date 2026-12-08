@@ -1,3 +1,4 @@
+!> @file bee_kinds.f90
 !> Kind parameters and physical constants used everywhere in BEE.
 module bee_kinds
    use, intrinsic :: iso_fortran_env, only: real64, int32, int64, &

@@ -1,5 +1,5 @@
 ! BEE input: dynamical xc kernel f_xc(omega) from a real-frequency Sigma.
-! Values are those of the original fxc.f90.
+! Values of the original fxc.f90, without its orbital-5 override.
 &control
   calculation = 'fxc'
 /
@@ -10,6 +10,6 @@
   n_w   = 6000
   mu = 0.202, mu0 = 0.0, delta = 0.1
   a_sr = 1.0, a_si = 1.0            ! 0, 0 gives DFT+U
-  copy_to   = 5, 2                  ! original code: G(orb 5, down) = G(orb 3, down)
-  copy_from = 3, 2                  ! set copy_to = 0, 0 to switch this off
+  bubble_range  = 'full'            ! 'positive' = original w' >= 0 only
+  write_orbital = .false.           ! .true.: also fxc_*_orbN per orbital
 /

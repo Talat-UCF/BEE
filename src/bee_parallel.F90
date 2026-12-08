@@ -14,13 +14,14 @@ module bee_parallel
    logical, public, protected :: ionode = .true.   !< .true. only on rank 0
 
    public :: para_init, para_end, para_range, para_sum, para_bcast, bee_error
+   public :: para_sum_raw, para_bcast_raw
 
    interface para_sum
-      module procedure sum_d0, sum_d1, sum_z1, sum_z2, sum_z3
+      module procedure sum_d0, sum_d1, sum_d2, sum_z1, sum_z2, sum_z3
    end interface para_sum
 
    interface para_bcast
-      module procedure bcast_d1, bcast_d2, bcast_z1, bcast_z2
+      module procedure bcast_d1, bcast_d2, bcast_z1, bcast_z2, bcast_z3
    end interface para_bcast
 
 contains
@@ -118,7 +119,46 @@ contains
 #endif
    end subroutine sum_z3
 
+   subroutine sum_d2(a)
+      real(dp), contiguous, intent(inout) :: a(:,:)
+#ifdef BEE_MPI
+      integer :: ierr
+      call MPI_Allreduce(MPI_IN_PLACE, a, size(a), MPI_DOUBLE_PRECISION, &
+                         MPI_SUM, MPI_COMM_WORLD, ierr)
+#endif
+   end subroutine sum_d2
+
+   !> Sum over ranks of n complex numbers (any array, by sequence
+   !> association), e.g. call para_sum_raw(g, size(g)).
+   subroutine para_sum_raw(a, n)
+      integer,     intent(in)    :: n
+      complex(dp), intent(inout) :: a(n)
+#ifdef BEE_MPI
+      integer :: ierr
+      call MPI_Allreduce(MPI_IN_PLACE, a, n, MPI_DOUBLE_COMPLEX, &
+                         MPI_SUM, MPI_COMM_WORLD, ierr)
+#endif
+   end subroutine para_sum_raw
+
    ! ---------------------------------------------------------- broadcasts
+   !> Broadcast n complex numbers from rank 0 (any array shape).
+   subroutine para_bcast_raw(a, n)
+      integer,     intent(in)    :: n
+      complex(dp), intent(inout) :: a(n)
+#ifdef BEE_MPI
+      integer :: ierr
+      call MPI_Bcast(a, n, MPI_DOUBLE_COMPLEX, 0, MPI_COMM_WORLD, ierr)
+#endif
+   end subroutine para_bcast_raw
+
+   subroutine bcast_z3(a)
+      complex(dp), contiguous, intent(inout) :: a(:,:,:)
+#ifdef BEE_MPI
+      integer :: ierr
+      call MPI_Bcast(a, size(a), MPI_DOUBLE_COMPLEX, 0, MPI_COMM_WORLD, ierr)
+#endif
+   end subroutine bcast_z3
+
    subroutine bcast_d1(a)
       real(dp), contiguous, intent(inout) :: a(:)
 #ifdef BEE_MPI

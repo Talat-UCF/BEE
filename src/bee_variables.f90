@@ -17,6 +17,8 @@ module bee_variables
    !> 'trion'   : as 'exciton' plus the electron-electron term W
    !> 'dmft'    : Matsubara DMFT with the IPT impurity solver
    !> 'fxc'     : dynamical xc kernel f_xc(omega) from a DMFT self-energy
+   !> 'density' : n, |grad n|, lap n (and n(r,r')) from the wavefunctions
+   !> 'tddft'   : real-time density-matrix TDDFT (high harmonics)
    character(len=16) :: calculation = 'exciton'
    integer           :: verbosity   = 1       !< 0 quiet, 1 normal, 2 debug
 
@@ -24,7 +26,10 @@ module bee_variables
    integer  :: nk     = 0           !< number of k-points (required)
    integer  :: ik_ref = 0           !< reference k-point: hole (and, for
                                     !< trions, the second electron); 0 = nk
-   character(len=len_path) :: energy_file = 'energy'     !< E(k), one per line
+   !> conduction-band DFT energies eps_c(k), one per line
+   character(len=len_path) :: energy_file = 'energy'
+   !> optional valence-band energies eps_v(k) (exciton: E(k) = eps_c - eps_v)
+   character(len=len_path) :: energy_v_file = ' '
    character(len=8)        :: energy_unit = 'hartree'    !< 'hartree' or 'ev'
    character(len=len_path) :: weight_file = 'weight.dat' !< kx ky kz w(k)
 
@@ -32,20 +37,36 @@ module bee_variables
    character(len=len_path) :: psi_file            = 'psi.dat'
    character(len=len_path) :: density_file        = 'density.dat'
    character(len=len_path) :: density_nonloc_file = 'density_nonloc.dat'
-   character(len=len_path) :: kernel_prefix       = 'F_tr_kq_'
+   !> output prefix; blank = 'F_tr_kq_' (trion pairs) or 'F_kq_' (exciton)
+   character(len=len_path) :: kernel_prefix       = ' '
    character(len=len_path) :: w_output_file       = 'W_kq.dat'
-   !> space separated list of: local LDA GEA PW91 PBE corr LR Slater W
+   character(len=len_path) :: g_output_file       = 'G_kp.dat'
+   !> space separated list of: local LDA GEA PW91 PBE corr LR Slater W G
    character(len=256) :: kernels = 'LR'
+   !> 'trion'  : B(r,k) = psi_{ic,k}(r) psi*_{iv,k_ref}(r)  (hole fixed)
+   !> 'exciton': B(r,k) = psi_{ic,k}(r) psi*_{iv,k}(r)      (vertical)
+   character(len=16) :: pair_type = 'trion'
+   !> 'standard': textbook GEA/PW91/PBE/PW92 and PGG (Slater) kernels
+   !> 'legacy'  : formulas of the original codes (old results)
+   character(len=16) :: xc_form = 'standard'
    integer  :: n1 = 0, n2 = 0, n3 = 0  !< real-space grid along a1, a2, a3
    integer  :: nbnd_file = 0           !< bands stored per k in psi_file
    integer  :: iv = 0                  !< valence band index (hole)
    integer  :: ic = 0                  !< conduction band index (electron)
    real(dp) :: a1(3) = 0.0_dp, a2(3) = 0.0_dp, a3(3) = 0.0_dp  !< bohr
-   real(dp) :: n_min = 1.0e-12_dp      !< density below which fx = 0
-   real(dp) :: g_lr = -1.0_dp          !< strength of the -1/|r-r'| LR kernel
-   real(dp) :: g_self_lr = -1.0_dp     !< on-site (r = r') value, LR kernel
-   real(dp) :: g_self_slater = -2.0_dp !< on-site value, Slater kernel
-   logical  :: minimum_image = .false. !< periodic minimum-image distances
+   real(dp) :: n_min = 1.0e-12_dp      !< density below which f_xc = 0
+   !> long-range kernel f(q) = -alpha_lr/q^2, i.e. -alpha_lr/(4 pi |r-r'|)
+   real(dp) :: alpha_lr = 4.0_dp*pi
+   !> exciton pairs only: nearest periodic image of r' ...
+   logical  :: minimum_image = .false.
+   !> ... or the sum over images R = n1 a1 + n2 a2 + n3 a3, |ni| <= shells(i)
+   integer  :: image_shells(3) = 0
+   !> 'file': read density_file (and density_nonloc_file for Slater)
+   !> 'psi' : compute them from psi_file (bands 1..n_occ)
+   character(len=8) :: density_source = 'file'
+   integer  :: n_occ = 0               !< occupied bands in psi_file
+   logical  :: write_nonloc = .false.  !< 'density' run: also n(r,r')
+   integer  :: g_bands(2) = 0          !< band window of the G kernel
 
    ! ============================================================ &casida
    character(len=len_path) :: kernel_file = 'F_tr_kq_LR.dat' !< e-h kernel
@@ -56,18 +77,29 @@ module bee_variables
    real(dp) :: x_corr         = 0.0_dp   !< weight of the correlation kernel
    real(dp) :: epsilon_ee     = 1.0_dp   !< screening of W (trions)
    real(dp) :: ee_spin_factor = 0.5_dp   !< only opposite-spin electron
-   !> 'column'   : K(i,j)*w(j), upper triangle used (original BEE behaviour)
-   !> 'symmetric': K(i,j)*sqrt(w(i)*w(j)) (exactly Hermitian)
-   character(len=16) :: weighting = 'column'
+   real(dp) :: exciton_energy = 0.0_dp   !< eV, trions: E_exc of Eq. (4)
+   !> 'auto'     : 'symmetric' if the kernel is Hermitian, else 'general'
+   !> 'symmetric': sqrt(w) K sqrt(w), Hermitian solver (ZHEEV)
+   !> 'general'  : K(i,j) w(j), non-Hermitian solver (ZGEEV)
+   !> 'legacy'   : K(i,j) w(j) given to ZHEEV (original BEE; only the
+   !>              upper triangle is used, which is not the same problem)
+   character(len=16) :: weighting = 'auto'
+   real(dp) :: herm_tol = 1.0e-8_dp      !< relative test of K = K^H
    logical  :: write_vectors = .true.
    logical  :: spectra       = .false.   !< absorption_0 / emission_0
-   !> 'legacy'  : original definition (row of the eigenvector matrix)
-   !> 'weighted': sum_k w(k) |A(k,lambda)|^2
-   character(len=16) :: oscillator = 'legacy'
+   !> 'weighted': sum_k w(k) |X(k)|^2          (BEE definition)
+   !> 'coherent': |sum_k sqrt(w(k)) X(k)|^2 / sum_k w(k)  (constant dipole)
+   !> 'none'    : 1 for every state (density of excitations)
+   !> 'legacy'  : row of the eigenvector matrix (original code)
+   character(len=16) :: oscillator = 'weighted'
+   !> 'lorentzian': (delta/pi) / ((w - E)^2 + delta^2), delta = broadening
+   !> 'legacy'    : 1 / ((w - E)^2 + gamma2)
+   character(len=16) :: lineshape = 'lorentzian'
+   real(dp) :: broadening     = 0.1_dp   !< eV
    real(dp) :: omega_min      = 0.0_dp   !< eV
    real(dp) :: omega_step     = 0.02_dp  !< eV
    integer  :: n_omega        = 1001
-   real(dp) :: gamma2         = 0.01_dp  !< eV^2, added to (w-E)^2
+   real(dp) :: gamma2         = 0.01_dp  !< eV^2, legacy lineshape
    real(dp) :: temperature_em = 0.01_dp  !< eV, emission (Boltzmann factor)
    real(dp) :: emission_scale = 0.8_dp/1600.0_dp
 
@@ -112,7 +144,64 @@ module bee_variables
    real(dp) :: delta      = 0.1_dp    !< broadening i*delta (eV)
    real(dp) :: a_sr       = 1.0_dp    !< scale of Re Sigma (0 = DFT+U)
    real(dp) :: a_si       = 1.0_dp    !< scale of Im Sigma (0 = DFT+U)
-   integer  :: copy_to(2)   = 0       !< (orbital, spin) replaced by ...
-   integer  :: copy_from(2) = 0       !< ... this (orbital, spin); 0 = off
+   !> 'full'    : sum over all w' of G(W + w') G(w')  (Eq. 10 of the paper)
+   !> 'positive': only w' >= 0 (original fxc.f90)
+   character(len=16) :: bubble_range = 'full'
+   logical  :: write_orbital = .false. !< also f_xc of every orbital
+
+   ! ============================================================= &tddft
+   !> band energies, QE pw.x output layout ('qe': blocks introduced by a
+   !> line containing 'bands') or one line per k-point ('table'), eV
+   character(len=len_path) :: band_energy_file = 'energy_dft'
+   character(len=8)        :: energy_format    = 'qe'
+   integer  :: nbnd_total = 0         !< bands per k in energy/dipole files
+   integer  :: band_min   = 0         !< first band of the window
+   integer  :: band_max   = 0         !< last band of the window
+   ! n_occ (see &kernel): bands 1..n_occ are occupied at t = 0
+   character(len=len_path) :: dipole_file   = 'd.dat'
+   !> 'legacy': for k, j1, j2 = 1..nbnd_total three lines Dx, Dy, Dz
+   !> 'list'  : lines "ik j1 j2 Dx Dy Dz" (only the pairs present)
+   character(len=8)  :: dipole_format = 'legacy'
+   !> 'length'  : H = E(t) . D, D Hermitian (PRB 106, 235124)
+   !> 'velocity': H = i A(t) . D, D = <l|grad|m> (Eq. 7 of the notes)
+   !> 'legacy'  : i A(t) . D with D(c,v) = conj(D(v,c)) (original code)
+   character(len=16) :: gauge = 'length'
+   !> 'position': dipole/Berry-connection matrix (Hermitian), length gauge
+   !> 'nabla'   : <l|grad|m> (anti-Hermitian), velocity gauge
+   !> 'momentum': p = -i grad (Hermitian), velocity gauge (D = i p)
+   character(len=16) :: dipole_kind = 'position'
+   !> 'offdiag': every l /= m pair of the window; 'all': also l = m;
+   !> 'vc': only valence-conduction pairs
+   character(len=16) :: dipole_elements = 'offdiag'
+   character(len=len_path) :: velocity_file = ' ' !< "ik band vx vy vz"
+   real(dp) :: coupling = 1.0_dp      !< prefactor of the field term
+   real(dp) :: scissor  = 0.0_dp      !< eV, added to conduction bands
+   real(dp) :: t2       = 3.291_dp    !< fs, dephasing of rho_lm (l /= m)
+   real(dp) :: t_max    = 131.64_dp   !< fs
+   integer  :: n_time   = 65536       !< time steps
+   character(len=8) :: propagator = 'rk4'  !< 'rk4' or 'heun'
+   real(dp) :: e_max    = 0.1_dp      !< peak field
+   real(dp) :: omega0   = 0.39_dp     !< eV, carrier photon energy
+   character(len=8) :: envelope = 'cos2'   !< 'cos2', 'gaussian', 'sech2'
+   real(dp) :: tau      = 6.930_dp    !< fs, envelope width
+   real(dp) :: t_center = 65.82_dp    !< fs, envelope centre
+   real(dp) :: pol_e1(3) = [0.0_dp, 1.0_dp, 0.0_dp] !< E || cos(phi) e1 ...
+   real(dp) :: pol_e2(3) = [0.0_dp, 0.0_dp, 1.0_dp] !< ... + sin(phi) e2
+   real(dp) :: phi_min = 0.0_dp, phi_max = 90.0_dp   !< degrees
+   integer  :: n_phi   = 1
+   !> many-body term B = sum G U w: 'none', 'adiabatic' or 'memory'
+   character(len=16) :: fxc_mode = 'none'
+   character(len=len_path) :: g_file = 'G_kp.dat'
+   character(len=len_path) :: fxc_file = ' '     !< f_xc(omega) (fxc run)
+   real(dp) :: fxc_static = 0.0_dp    !< f_xc(omega=0) if fxc_file is blank
+   real(dp) :: fxc_shift  = 0.0_dp    !< added to f_xc(0) (old code: -U_eff)
+   integer  :: n_memory   = 0         !< memory steps ('memory')
+   !> 'trace': J_inter = dP/dt, P = sum_k w Tr'[rho D] (length gauge) or
+   !>          J_inter = sum_k w Tr'[rho (-i D)] (velocity gauge)
+   !> 'eq19' : J_inter = dP/dt, P = sum_k w sum_{l/=m} 2 Re(D_lm rho_lm)
+   character(len=16) :: current = 'trace'
+   character(len=8)  :: fft_window = 'none' !< 'none' or 'hann'
+   integer  :: n_harmonics  = 15
+   integer  :: output_every = 16      !< time stride of tddft_time.dat
 
 end module bee_variables

@@ -3,8 +3,8 @@
 !> Usage:  bee.x [input_file]          (default input file: bee.in)
 !>         mpirun -np N bee.x bee.in
 !>
-!> Static properties : calculation = 'kernel', 'exciton', 'trion'
-!> Dynamics          : calculation = 'dmft', 'fxc'
+!> Static properties : calculation = 'density', 'kernel', 'exciton', 'trion'
+!> Dynamics          : calculation = 'dmft', 'fxc', 'tddft'
 program bee
    use bee_kinds
    use bee_variables, only: calculation
@@ -14,6 +14,8 @@ program bee
    use bee_casida,    only: run_casida
    use bee_dmft,      only: run_dmft
    use bee_fxc,       only: run_fxc
+   use bee_density,   only: run_density
+   use bee_tddft,     only: run_tddft
    implicit none
    character(len=256) :: fname
    integer(i8) :: c0, c1, rate
@@ -40,6 +42,8 @@ program bee
    case ('trion');   call run_casida(.true.)
    case ('dmft');    call run_dmft()
    case ('fxc');     call run_fxc()
+   case ('density'); call run_density()
+   case ('tddft');   call run_tddft()
    end select
 
    call system_clock(c1)

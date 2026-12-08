@@ -31,8 +31,8 @@ module bee_qe
    end type qe_grid
 
    public :: read_energies, read_weights, grid_setup, grid_index, &
-             grid_distance, read_wavefunctions, read_density,       &
-             read_density_nonloc
+             grid_distance, grid_image_distance, read_psi_bands,    &
+             read_density, read_density_nonloc, reciprocal_vectors
 
 contains
 
@@ -120,17 +120,42 @@ contains
       grid_distance = sqrt(dr(1)**2 + dr(2)**2 + dr(3)**2)
    end function grid_distance
 
-   !> Read psi_file and keep only what the kernels need:
-   !>   psi_v(r)    = psi_{iv, ik_ref}(r)       (hole)
-   !>   psi_c(r,k)  = psi_{ic, k}(r)  for all k (electron)
+   !> |r_i - r_j - R| in bohr for the lattice vector R = A*shift
+   !> (shift in units of a1, a2, a3).
+   pure real(dp) function grid_image_distance(g, ir, jr, shift)
+      type(qe_grid), intent(in) :: g
+      integer,       intent(in) :: ir, jr, shift(3)
+      real(dp) :: dr(3)
+      dr = matmul(g%avec, g%frac(:,ir) - g%frac(:,jr) - real(shift, dp))
+      grid_image_distance = sqrt(dr(1)**2 + dr(2)**2 + dr(3)**2)
+   end function grid_image_distance
+
+   !> Reciprocal vectors without 2 pi: b_i . a_j = delta_ij (columns).
+   pure function reciprocal_vectors(g) result(b)
+      type(qe_grid), intent(in) :: g
+      real(dp) :: b(3,3), a(3,3)
+      a = g%avec
+      b(:,1) = cross(a(:,2), a(:,3))/g%volume
+      b(:,2) = cross(a(:,3), a(:,1))/g%volume
+      b(:,3) = cross(a(:,1), a(:,2))/g%volume
+   contains
+      pure function cross(u, v) result(w)
+         real(dp), intent(in) :: u(3), v(3)
+         real(dp) :: w(3)
+         w = [u(2)*v(3) - u(3)*v(2), u(3)*v(1) - u(1)*v(3), u(1)*v(2) - u(2)*v(1)]
+      end function cross
+   end function reciprocal_vectors
+
+   !> Read selected bands of psi_file for every k-point:
+   !>   psi(r, i, k) = psi_{bands(i), k}(r)
+   !> File layout: k (outer), band 1..nbnd, i1, i2, i3 (inner), "(re,im)".
    !> Read on the root rank and broadcast.
-   subroutine read_wavefunctions(fname, g, nk, nbnd, iv, ic, ik_ref, &
-                                 psi_v, psi_c)
+   subroutine read_psi_bands(fname, g, nk, nbnd, bands, psi)
       character(len=*), intent(in)  :: fname
       type(qe_grid),    intent(in)  :: g
-      integer,          intent(in)  :: nk, nbnd, iv, ic, ik_ref
-      complex(dp),      intent(out) :: psi_v(g%nr), psi_c(g%nr, nk)
-      integer :: u, ik, ib, ir, ios
+      integer,          intent(in)  :: nk, nbnd, bands(:)
+      complex(dp),      intent(out) :: psi(g%nr, size(bands), nk)
+      integer :: u, ik, ib, ir, ios, i
       complex(dp) :: z
       if (ionode) then
          u = open_old(fname)
@@ -138,19 +163,19 @@ contains
             do ib = 1, nbnd
                do ir = 1, g%nr
                   read(u, *, iostat=ios) z
-                  if (ios /= 0) call bee_error('read_wavefunctions', &
+                  if (ios /= 0) call bee_error('read_psi_bands', &
                      'unexpected end of '//trim(fname)// &
                      ' (check nk, nbnd_file, n1, n2, n3)')
-                  if (ib == ic) psi_c(ir, ik) = z
-                  if (ib == iv .and. ik == ik_ref) psi_v(ir) = z
+                  do i = 1, size(bands)
+                     if (bands(i) == ib) psi(ir, i, ik) = z
+                  end do
                end do
             end do
          end do
          close(u)
       end if
-      call para_bcast(psi_v)
-      call para_bcast(psi_c)
-   end subroutine read_wavefunctions
+      call para_bcast(psi)
+   end subroutine read_psi_bands
 
    !> Read n(r), |grad n|(r), lap n(r) on the grid.
    subroutine read_density(fname, g, rho, rho_p, rho_pp)

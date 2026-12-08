@@ -1,0 +1,21 @@
+! BEE input: density, |grad n|, lap n (and n(r,r')) from the occupied
+! wavefunctions. Replaces the separate density.f90.
+&control
+  calculation = 'density'
+/
+&system
+  nk = 217
+  weight_file = 'weight.dat'
+/
+&kernel
+  psi_file  = 'psi_10_10_50.dat'
+  nbnd_file = 10
+  n_occ     = 9                ! occupied bands 1..9
+  n1 = 10, n2 = 10, n3 = 50
+  a1 =  6.0103,  0.0,               0.0
+  a2 = -3.00515, 5.205072484365981, 0.0
+  a3 =  0.0,     0.0,               34.3584569388
+  density_file        = 'density.dat'
+  write_nonloc        = .true.   ! n(r,r') for the Slater kernel (large)
+  density_nonloc_file = 'density_nonloc.dat'
+/

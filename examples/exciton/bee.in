@@ -1,23 +1,28 @@
 ! BEE input: exciton (static), with model absorption/emission spectra.
-! kernel_scale = 0 reproduces the original eigenvalues_new.f90 run
-! (non-interacting); set kernel_scale = 1 to switch the kernel on.
+! kernel_scale = 0 gives the non-interacting spectrum (as in the original
+! eigenvalues_new.f90 run); set kernel_scale = 1 to switch the kernel on.
+! Original behaviour: weighting = 'legacy', oscillator = 'legacy',
+! lineshape = 'legacy'.
 &control
   calculation = 'exciton'
 /
 &system
-  nk          = 217
-  ik_ref      = 217
-  energy_file = 'energy'
-  energy_unit = 'hartree'
-  weight_file = 'weight.dat'
+  nk            = 217
+  ik_ref        = 217
+  energy_file   = 'energy'      ! DFT conduction-band energies eps_c(k)
+  energy_v_file = ' '           ! optional eps_v(k); blank = 0
+  energy_unit   = 'hartree'
+  weight_file   = 'weight.dat'
 /
 &casida
-  kernel_file  = 'F_kq_Slater.dat'
+  kernel_file  = 'F_kq_Slater.dat'   ! from pair_type = 'exciton'
   kernel_scale = 0.0
   epsilon      = 1.0
-  weighting    = 'column'
+  weighting    = 'auto'
   spectra      = .true.
-  oscillator   = 'legacy'
+  oscillator   = 'weighted'          ! or 'coherent', 'none', 'legacy'
+  lineshape    = 'lorentzian'        ! or 'legacy' (uses gamma2)
+  broadening   = 0.1                 ! eV
   omega_min = 0.0, omega_step = 0.02, n_omega = 1001   ! eV
-  gamma2 = 0.01, temperature_em = 0.01, emission_scale = 5.0e-4
+  temperature_em = 0.01, emission_scale = 5.0e-4
 /

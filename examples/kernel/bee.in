@@ -1,22 +1,28 @@
 ! BEE input: build the k-space kernels from QE wavefunctions on a grid.
-! Values are those of the original F_tr_kq_*.f / w_kq.f codes.
+! Grid, bands and cell of the original F_tr_kq_*.f / w_kq.f codes.
 &control
   calculation = 'kernel'
 /
 &system
   nk     = 217
   ik_ref = 217
+  weight_file = 'weight.dat'
 /
 &kernel
-  psi_file            = 'psi_10_10_50.dat'
-  density_file        = 'density.dat'
-  density_nonloc_file = 'density_nonloc.dat'
+  psi_file  = 'psi_10_10_50.dat'
   kernels   = 'local LDA GEA PW91 PBE corr LR Slater W'
+  pair_type = 'trion'         ! 'exciton' for vertical pairs (F_kq_*)
+  xc_form   = 'standard'      ! 'legacy' = formulas of the original code
   n1 = 10, n2 = 10, n3 = 50
   nbnd_file = 10              ! bands stored per k-point in psi_file
   iv = 9, ic = 10             ! valence (hole) / conduction (electron) band
   a1 =  6.0103,  0.0,               0.0           ! bohr
   a2 = -3.00515, 5.205072484365981, 0.0
   a3 =  0.0,     0.0,               34.3584569388
-  minimum_image = .false.
+  alpha_lr = 12.566370614359172   ! 4 pi: f(q) = -alpha_lr/q^2
+  ! density: computed here from bands 1..n_occ of psi_file ...
+  density_source = 'psi', n_occ = 9
+  ! ... or read from files written by calculation = 'density':
+  ! density_source = 'file', density_file = 'density.dat',
+  ! density_nonloc_file = 'density_nonloc.dat'
 /
