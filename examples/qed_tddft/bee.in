@@ -1,4 +1,4 @@
- BEE input: QED-TDDFT, real-time TDDFT coupled to cavity photon modes
+! BEE input: QED-TDDFT, real-time TDDFT coupled to cavity photon modes
 ! (parameters of the original QED_TDDFT.f90: 36 k-points, bands 36 and
 ! 37, cos^2 pulse of 0.001 V/A at 0.39 eV, field along x, one mode).
 &control
