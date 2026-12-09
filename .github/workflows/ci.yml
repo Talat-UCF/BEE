@@ -6,13 +6,66 @@ on:
     branches: [main]
 
 jobs:
-  build-and-test:
-    runs-on: ubuntu-latest
+  # One job per compiler / MPI / build type.
+  build:
+    name: ${{ matrix.compiler }}-${{ matrix.version }} mpi=${{ matrix.mpi }} ${{ matrix.build }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { compiler: gnu,   version: '12', mpi: 'no',  build: release }
+          - { compiler: gnu,   version: '13', mpi: 'no',  build: release }
+          - { compiler: gnu,   version: '14', mpi: 'no',  build: release }
+          - { compiler: gnu,   version: '14', mpi: 'no',  build: debug   }
+          - { compiler: gnu,   version: '13', mpi: 'yes', build: release }
+          - { compiler: intel, version: 'latest', mpi: 'no',  build: release }
+          - { compiler: intel, version: 'latest', mpi: 'no',  build: debug   }
+          - { compiler: intel, version: 'latest', mpi: 'yes', build: release }
     steps:
       - uses: actions/checkout@v4
-      - name: Install gfortran, LAPACK and Open MPI
-        run: sudo apt-get update && sudo apt-get install -y gfortran liblapack-dev libopenmpi-dev openmpi-bin
-      - name: Build (serial) and run the regression test
-        run: make COMPILER=gnu MPI=no check
-      - name: Build (MPI)
-        run: make clean && make COMPILER=gnu MPI=yes
+
+      - name: Install GNU compiler, LAPACK and Open MPI
+        if: matrix.compiler == 'gnu'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gfortran-${{ matrix.version }} liblapack-dev libopenmpi-dev openmpi-bin
+
+      - name: Install Intel oneAPI (ifx, MKL, Intel MPI)
+        if: matrix.compiler == 'intel'
+        run: |
+          wget -qO- https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB \
+            | gpg --dearmor | sudo tee /usr/share/keyrings/oneapi-archive-keyring.gpg > /dev/null
+          echo "deb [signed-by=/usr/share/keyrings/oneapi-archive-keyring.gpg] https://apt.repos.intel.com/oneapi all main" \
+            | sudo tee /etc/apt/sources.list.d/oneAPI.list
+          sudo apt-get update
+          sudo apt-get install -y intel-oneapi-compiler-fortran intel-oneapi-mkl-devel intel-oneapi-mpi-devel
+
+      - name: Build and run the regression tests
+        run: |
+          if [ "${{ matrix.compiler }}" = "intel" ]; then
+            source /opt/intel/oneapi/setvars.sh > /dev/null
+            FC_ARG=""
+          elif [ "${{ matrix.mpi }}" = "yes" ]; then
+            export OMPI_FC=gfortran-${{ matrix.version }}
+            FC_ARG=""
+          else
+            FC_ARG="FC=gfortran-${{ matrix.version }}"
+          fi
+          if [ "${{ matrix.mpi }}" = "yes" ]; then RUN="mpirun -np 2"; else RUN=""; fi
+          make COMPILER=${{ matrix.compiler }} MPI=${{ matrix.mpi }} BUILD=${{ matrix.build }} $FC_ARG
+          make COMPILER=${{ matrix.compiler }} MPI=${{ matrix.mpi }} BUILD=${{ matrix.build }} $FC_ARG RUN="$RUN" check
+
+  # The branch ruleset requires a check called "build-and-test".
+  # This job passes only if every build above passed.
+  build-and-test:
+    if: always()
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: All builds passed
+        run: |
+          if [ "${{ needs.build.result }}" != "success" ]; then
+            echo "At least one build failed: ${{ needs.build.result }}"
+            exit 1
+          fi
