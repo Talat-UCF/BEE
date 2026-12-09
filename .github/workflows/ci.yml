@@ -28,8 +28,14 @@ jobs:
       - name: Install GNU compiler, LAPACK and Open MPI
         if: matrix.compiler == 'gnu'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y gfortran-${{ matrix.version }} liblapack-dev libopenmpi-dev openmpi-bin
+          # Retry: runners sometimes miss the Ubuntu package lists.
+          for i in 1 2 3; do
+            sudo apt-get update && \
+            sudo apt-get install -y gfortran-${{ matrix.version }} liblapack-dev libopenmpi-dev openmpi-bin && \
+            exit 0
+            echo "apt-get failed (attempt $i), retrying in 30 s"; sleep 30
+          done
+          exit 1
 
       - name: Install Intel oneAPI (ifx, MKL, Intel MPI)
         if: matrix.compiler == 'intel'
@@ -38,8 +44,13 @@ jobs:
             | gpg --dearmor | sudo tee /usr/share/keyrings/oneapi-archive-keyring.gpg > /dev/null
           echo "deb [signed-by=/usr/share/keyrings/oneapi-archive-keyring.gpg] https://apt.repos.intel.com/oneapi all main" \
             | sudo tee /etc/apt/sources.list.d/oneAPI.list
-          sudo apt-get update
-          sudo apt-get install -y intel-oneapi-compiler-fortran intel-oneapi-mkl-devel intel-oneapi-mpi-devel
+          for i in 1 2 3; do
+            sudo apt-get update && \
+            sudo apt-get install -y intel-oneapi-compiler-fortran intel-oneapi-mkl-devel intel-oneapi-mpi-devel && \
+            exit 0
+            echo "apt-get failed (attempt $i), retrying in 30 s"; sleep 30
+          done
+          exit 1
 
       - name: Build and run the regression tests
         run: |
