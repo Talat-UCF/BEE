@@ -5,6 +5,9 @@
 !> depends on QE file layouts is kept in this module, so that a future
 !> direct reader (e.g. of the QE XML/HDF5 output) only changes this file.
 !>
+!> The default route reads the QE save directory directly (calculation =
+!> 'import', modules bee_qe_save and bee_import); the grid transform and
+!> the dipole formulas used there are the ones of this module.
 !> pwfn_to_psi converts the formatted file prefix.pwfn.data written by
 !> "pw.x -pw2casino" (plane-wave coefficients, G-vectors, k-points and
 !> band energies) into psi_file (calculation = 'psi'); pwfn_dipoles
@@ -36,10 +39,23 @@ module bee_qe
       real(dp), allocatable :: frac(:,:)  !< fractional coordinates (3,nr)
    end type qe_grid
 
+   !> Work arrays of the exact grid transform of plane-wave states
+   !> (psi_on_grid): 1-D transform matrices, fold box, Bloch factor.
+   type, public :: grid_dft
+      character(len=16) :: phase = 'bloch'
+      integer :: sgn = 1
+      complex(dp), allocatable :: e1(:,:), e2(:,:), e3(:,:)
+      complex(dp), allocatable :: box(:,:,:), tmp(:,:,:), ph(:,:,:)
+   end type grid_dft
+
+   !> First 8 bytes of a binary psi_file (psi_format = 'binary').
+   character(len=8), parameter :: psi_tag = 'BEEPSI01'
+
    public :: read_energies, read_weights, grid_setup, grid_index, &
              grid_distance, grid_image_distance, read_psi_bands,    &
              read_density, read_density_nonloc, reciprocal_vectors, &
-             pwfn_to_psi, pwfn_dipoles
+             pwfn_to_psi, pwfn_dipoles, grid_dft_setup, write_states, &
+             report_norms, psi_open, psi_header, dipole_block
 
 contains
 
@@ -155,31 +171,62 @@ contains
 
    !> Read selected bands of psi_file for every k-point:
    !>   psi(r, i, k) = psi_{bands(i), k}(r)
-   !> File layout: k (outer), band 1..nbnd, i1, i2, i3 (inner), "(re,im)".
+   !> File layout: k (outer), band 1..nbnd, i1, i2, i3 (inner). Text files
+   !> hold one "(re,im)" per line; binary files (psi_format = 'binary',
+   !> recognised by their header) hold the same values after a header
+   !> that is checked against nk, nbnd and the grid.
    !> Read on the root rank and broadcast.
    subroutine read_psi_bands(fname, g, nk, nbnd, bands, psi)
       character(len=*), intent(in)  :: fname
       type(qe_grid),    intent(in)  :: g
       integer,          intent(in)  :: nk, nbnd, bands(:)
       complex(dp),      intent(out) :: psi(g%nr, size(bands), nk)
+      complex(dp), allocatable :: buf(:)
+      character(len=8) :: tag
+      integer(i4) :: hdr(5)
       integer :: u, ik, ib, ir, ios, i
       complex(dp) :: z
       if (ionode) then
-         u = open_old(fname)
-         do ik = 1, nk
-            do ib = 1, nbnd
-               do ir = 1, g%nr
-                  read(u, *, iostat=ios) z
+         tag = ' '
+         open(newunit=u, file=fname, access='stream', form='unformatted', &
+              status='old', action='read', iostat=ios)
+         if (ios /= 0) call bee_error('read_psi_bands', 'cannot open '//trim(fname))
+         read(u, iostat=ios) tag
+         if (tag == psi_tag) then
+            read(u, iostat=ios) hdr
+            if (ios /= 0 .or. any(hdr /= [nk, nbnd, g%n1, g%n2, g%n3])) &
+               call bee_error('read_psi_bands', trim(fname)//' does not match'// &
+                  ' nk, nbnd_file, n1, n2, n3 of the input')
+            allocate(buf(g%nr))
+            do ik = 1, nk
+               do ib = 1, nbnd
+                  read(u, iostat=ios) buf
                   if (ios /= 0) call bee_error('read_psi_bands', &
-                     'unexpected end of '//trim(fname)// &
-                     ' (check nk, nbnd_file, n1, n2, n3)')
+                     'unexpected end of '//trim(fname))
                   do i = 1, size(bands)
-                     if (bands(i) == ib) psi(ir, i, ik) = z
+                     if (bands(i) == ib) psi(:, i, ik) = buf
                   end do
                end do
             end do
-         end do
-         close(u)
+            close(u)
+         else
+            close(u)
+            u = open_old(fname)
+            do ik = 1, nk
+               do ib = 1, nbnd
+                  do ir = 1, g%nr
+                     read(u, *, iostat=ios) z
+                     if (ios /= 0) call bee_error('read_psi_bands', &
+                        'unexpected end of '//trim(fname)// &
+                        ' (check nk, nbnd_file, n1, n2, n3)')
+                     do i = 1, size(bands)
+                        if (bands(i) == ib) psi(ir, i, ik) = z
+                     end do
+                  end do
+               end do
+            end do
+            close(u)
+         end if
       end if
       call para_bcast(psi)
    end subroutine read_psi_bands
@@ -226,53 +273,40 @@ contains
    !> Reads the formatted prefix.pwfn.data of "pw.x -pw2casino"
    !> (lattice vectors in bohr, G-vectors and k-points in 1/bohr including
    !> 2 pi, eigenvalues in Hartree, coefficients c_nk(G) normalised to 1)
-   !> and writes, for every k-point and bands 1..nbnd_out,
-   !>   'bloch'   : psi_nk(r) = Omega^(-1/2) sum_G c_nk(G) exp(i(k+G).r)
-   !>   'periodic': u_nk(r)   = Omega^(-1/2) sum_G c_nk(G) exp(iG.r)
-   !>   'legacy'  : Omega^(-1/2) sum_G c_nk(G) exp(-iG.r)  (wf_spin.f90)
-   !> at r = (i1/n1) a1 + (i2/n2) a2 + (i3/n3) a3, i = 1..n, in the order
-   !> read by read_psi_bands. With G = sum_j m_j b_j (integer m_j),
-   !> exp(iG.r) = exp(2 pi i sum_j m_j i_j/n_j) depends on m_j mod n_j only,
-   !> so the coefficients are folded onto an n1 x n2 x n3 box and summed by
-   !> three one-dimensional discrete Fourier transforms: the values on the
-   !> grid are exact (no interpolation). Also writes band_energies.dat
-   !> (one line per k-point, all band energies in eV: energy_format =
-   !> 'table' of the tddft run) and kpoints_pwfn.dat (kx ky kz in 1/bohr).
+   !> and writes, for every k-point and bands 1..nbnd_out, the states on
+   !> the grid (see psi_on_grid). Also writes band_energies.dat (one line
+   !> per k-point, all band energies in eV: energy_format = 'table' of the
+   !> tddft run) and kpoints_pwfn.dat (kx ky kz in 1/bohr).
+   !> The same work is done from the QE save directory by calculation =
+   !> 'import' (module bee_import).
    subroutine pwfn_to_psi(pwfn, psi_out, n1, n2, n3, phase, ng_max, spin, &
-                          nbnd_out, normalize)
-      character(len=*), intent(in) :: pwfn, psi_out, phase
+                          nbnd_out, normalize, fmt)
+      character(len=*), intent(in) :: pwfn, psi_out, phase, fmt
       integer,          intent(in) :: n1, n2, n3, ng_max, spin, nbnd_out
       logical,          intent(in) :: normalize
       real(dp),    allocatable :: gv(:,:), e(:)
       integer,     allocatable :: mill(:,:)
-      complex(dp), allocatable :: c(:), box(:,:,:), psi(:,:,:), e1(:,:), &
-                                  e2(:,:), e3(:,:), t(:,:,:), ph(:,:,:)
-      type(qe_grid) :: g
-      real(dp) :: a(3,3), kv(3), x(3), vol, nrm, nmin, nmax
-      integer  :: u, uo, ub, uk, ng, nkf, ik, is, ib, ig, i1, i2, i3, j, &
-                  nup, ndn, nsp, nb, ngu, sgn, kk, jb, ios
+      complex(dp), allocatable :: c(:), cb(:,:)
+      type(qe_grid)   :: g
+      type(grid_dft)  :: t
+      real(dp) :: a(3,3), kv(3), nmin, nmax
+      integer  :: u, uo, ub, uk, ng, nkf, ik, is, ib, ig, j, &
+                  nup, ndn, nsp, nb, ngu, kk, jb, ios
       character(len=12) :: c1, c2
       if (.not. ionode) return
       call pwfn_header(pwfn, u, a, gv, mill, ng, nkf)
       call grid_setup(n1, n2, n3, a(:,1), a(:,2), a(:,3), g)
-      vol = g%volume
       allocate(c(ng))
       ngu = ng
       if (ng_max > 0) ngu = min(ng, ng_max)
       write(stdout,'(a,i0,a,i0,a,i0,a,f14.6)') ' pwfn: ', nkf, ' k-points, ', &
-         ng, ' G-vectors (', ngu, ' used), cell volume (bohr^3) =', vol
+         ng, ' G-vectors (', ngu, ' used), cell volume (bohr^3) =', g%volume
       write(stdout,'(a)') ' lattice vectors for &kernel (bohr):'
       write(stdout,'(a,3es24.15)') '  a1 = ', a(:,1)
       write(stdout,'(a,3es24.15)') '  a2 = ', a(:,2)
       write(stdout,'(a,3es24.15)') '  a3 = ', a(:,3)
-
-      ! 1-D transforms E_j(p, i) = exp(2 pi i p i/n_j), p = 0..n_j-1
-      call dft_matrix(n1, e1); call dft_matrix(n2, e2); call dft_matrix(n3, e3)
-      sgn = 1
-      if (phase == 'legacy') sgn = -1
-      allocate(box(0:n1-1,0:n2-1,0:n3-1), psi(n3,n2,n1), t(0:n1-1,0:n2-1,n3), &
-               ph(n3,n2,n1))
-      uo = open_new(psi_out)
+      call grid_dft_setup(g, phase, t)
+      uo = psi_open(psi_out, fmt, nkf, 0, g)       ! nb in header set below
       ub = open_new('band_energies.dat')
       uk = open_new('kpoints_pwfn.dat')
       nmin = huge(1.0_dp); nmax = 0.0_dp
@@ -287,21 +321,10 @@ contains
          if (nbnd_out > 0) nb = nbnd_out
          if (nb > nup) call bee_error('pwfn_to_psi', 'nbnd_file is larger '// &
                                       'than the number of bands in '//trim(pwfn))
-         if (allocated(e)) deallocate(e)
-         allocate(e(nup))
+         if (ik == 1) call psi_header(uo, fmt, nkf, nb, g)
+         if (allocated(e)) deallocate(e, cb)
+         allocate(e(nup), cb(ngu, nb))
          write(uk,'(3es24.15)') kv
-         ! Bloch factor exp(ik.r) on the grid
-         ph = (1.0_dp, 0.0_dp)
-         if (phase == 'bloch') then
-            do i1 = 1, n1
-               do i2 = 1, n2
-                  do i3 = 1, n3
-                     x = matmul(g%avec, [real(i1,dp)/n1, real(i2,dp)/n2, real(i3,dp)/n3])
-                     ph(i3,i2,i1) = exp(zi*dot_product(kv, x))
-                  end do
-               end do
-            end do
-         end if
          do is = 1, nsp
             do ib = 1, nup
                call find_line(u, 'band, spin, eigenvalue')
@@ -312,48 +335,33 @@ contains
                   if (ios /= 0) call bee_error('pwfn_to_psi', 'bad coefficient'// &
                                                ' line in '//trim(pwfn))
                end do
-               if (is /= spin .or. ib > nb) cycle
-               box = zero
-               do ig = 1, ngu
-                  i1 = modulo(sgn*mill(1,ig), n1)
-                  i2 = modulo(sgn*mill(2,ig), n2)
-                  i3 = modulo(sgn*mill(3,ig), n3)
-                  box(i1,i2,i3) = box(i1,i2,i3) + c(ig)
-               end do
-               ! sum over p3, then p2, then p1
-               do i2 = 0, n2 - 1
-                  t(:,i2,:) = matmul(box(:,i2,:), e3)
-               end do
-               do i3 = 1, n3
-                  t(:,:,i3) = matmul(t(:,:,i3), e2)
-               end do
-               do i3 = 1, n3
-                  do i2 = 1, n2
-                     psi(i3,i2,:) = matmul(t(:,i2-1,i3), e1)
-                  end do
-               end do
-               psi = ph*psi/sqrt(vol)
-               nrm = g%dv*sum(abs(psi)**2)
-               nmin = min(nmin, nrm); nmax = max(nmax, nrm)
-               if (normalize) psi = psi/sqrt(nrm)
-               do i1 = 1, n1
-                  do i2 = 1, n2
-                     do i3 = 1, n3
-                        write(uo,'("(",es24.15e3,",",es24.15e3,")")') &
-                           real(psi(i3,i2,i1)), aimag(psi(i3,i2,i1))
-                     end do
-                  end do
-               end do
+               if (is == spin .and. ib <= nb) cb(:,ib) = c(1:ngu)
             end do
             if (is == spin) write(ub,'(10000f16.8)') hartree_ev*e
          end do
+         call write_states(uo, fmt, g, t, kv, mill(:,1:ngu), cb, normalize, nmin, nmax)
       end do
       close(uk); close(ub); close(uo); close(u)
       write(c1,'(i0)') nkf; write(c2,'(i0)') nb
       write(stdout,'(a)') ' written '//trim(psi_out)//' ('//trim(c1)// &
          ' k-points x '//trim(c2)//' bands), band_energies.dat, kpoints_pwfn.dat'
-      write(stdout,'(a,2f12.6)') ' grid norm dV sum |psi|^2: min, max =', nmin, nmax
-      if (normalize) write(stdout,'(a)') ' (states rescaled to norm 1)'
+      call report_norms(nmin, nmax, normalize)
+   end subroutine pwfn_to_psi
+
+   !> Prepare the one-dimensional transforms for states on grid g:
+   !> E_j(p, i) = exp(2 pi i p i/n_j), p = 0..n_j-1, and the sign of G.r
+   !> for psi_phase.
+   subroutine grid_dft_setup(g, phase, t)
+      type(qe_grid),    intent(in)  :: g
+      character(len=*), intent(in)  :: phase
+      type(grid_dft),   intent(out) :: t
+      t%phase = phase
+      t%sgn = 1
+      if (phase == 'legacy') t%sgn = -1
+      call dft_matrix(g%n1, t%e1); call dft_matrix(g%n2, t%e2)
+      call dft_matrix(g%n3, t%e3)
+      allocate(t%box(0:g%n1-1,0:g%n2-1,0:g%n3-1), t%tmp(0:g%n1-1,0:g%n2-1,g%n3), &
+               t%ph(g%n3,g%n2,g%n1))
    contains
       subroutine dft_matrix(n, m)
          integer,                  intent(in)  :: n
@@ -366,7 +374,136 @@ contains
             end do
          end do
       end subroutine dft_matrix
-   end subroutine pwfn_to_psi
+   end subroutine grid_dft_setup
+
+   !> One plane-wave state on the grid points r = (i1/n1) a1 + (i2/n2) a2
+   !> + (i3/n3) a3, i = 1..n:
+   !>   'bloch'   : psi_nk(r) = Omega^(-1/2) sum_G c_nk(G) exp(i(k+G).r)
+   !>   'periodic': u_nk(r)   = Omega^(-1/2) sum_G c_nk(G) exp(iG.r)
+   !>   'legacy'  : Omega^(-1/2) sum_G c_nk(G) exp(-iG.r)  (wf_spin.f90)
+   !> With G = sum_j m_j b_j (integer Miller indices m_j), exp(iG.r) =
+   !> exp(2 pi i sum_j m_j i_j/n_j) depends on m_j mod n_j only, so the
+   !> coefficients are folded onto an n1 x n2 x n3 box and summed by three
+   !> one-dimensional discrete Fourier transforms: the values on the grid
+   !> are exact (no interpolation). t%ph must hold the Bloch factor of k
+   !> (bloch_factor). Result psi(i3, i2, i1), i3 fastest (file order).
+   subroutine psi_on_grid(g, t, mill, c, psi)
+      type(qe_grid),  intent(in)    :: g
+      type(grid_dft), intent(inout) :: t
+      integer,        intent(in)    :: mill(:,:)
+      complex(dp),    intent(in)    :: c(:)
+      complex(dp),    intent(out)   :: psi(g%n3, g%n2, g%n1)
+      integer :: ig, i1, i2, i3
+      t%box = zero
+      do ig = 1, size(c)
+         i1 = modulo(t%sgn*mill(1,ig), g%n1)
+         i2 = modulo(t%sgn*mill(2,ig), g%n2)
+         i3 = modulo(t%sgn*mill(3,ig), g%n3)
+         t%box(i1,i2,i3) = t%box(i1,i2,i3) + c(ig)
+      end do
+      ! sum over p3, then p2, then p1
+      do i2 = 0, g%n2 - 1
+         t%tmp(:,i2,:) = matmul(t%box(:,i2,:), t%e3)
+      end do
+      do i3 = 1, g%n3
+         t%tmp(:,:,i3) = matmul(t%tmp(:,:,i3), t%e2)
+      end do
+      do i3 = 1, g%n3
+         do i2 = 1, g%n2
+            psi(i3,i2,:) = matmul(t%tmp(:,i2-1,i3), t%e1)
+         end do
+      end do
+      psi = t%ph*psi/sqrt(g%volume)
+   end subroutine psi_on_grid
+
+   !> Bloch factor exp(ik.r) on the grid for psi_phase = 'bloch', else 1
+   !> (k in 1/bohr, Cartesian).
+   subroutine bloch_factor(g, t, kv)
+      type(qe_grid),  intent(in)    :: g
+      type(grid_dft), intent(inout) :: t
+      real(dp),       intent(in)    :: kv(3)
+      real(dp) :: x(3)
+      integer  :: i1, i2, i3
+      t%ph = (1.0_dp, 0.0_dp)
+      if (t%phase /= 'bloch') return
+      do i1 = 1, g%n1
+         do i2 = 1, g%n2
+            do i3 = 1, g%n3
+               x = matmul(g%avec, [real(i1,dp)/g%n1, real(i2,dp)/g%n2, real(i3,dp)/g%n3])
+               t%ph(i3,i2,i1) = exp(zi*dot_product(kv, x))
+            end do
+         end do
+      end do
+   end subroutine bloch_factor
+
+   !> All bands cb(:, 1..nb) of one k-point on the grid, written to unit
+   !> uo (text or binary); grid norms dV sum |psi|^2 are tracked in
+   !> nmin, nmax (and the states rescaled to 1 if normalize).
+   subroutine write_states(uo, fmt, g, t, kv, mill, cb, normalize, nmin, nmax)
+      integer,          intent(in)    :: uo
+      character(len=*), intent(in)    :: fmt
+      type(qe_grid),    intent(in)    :: g
+      type(grid_dft),   intent(inout) :: t
+      real(dp),         intent(in)    :: kv(3)
+      integer,          intent(in)    :: mill(:,:)
+      complex(dp),      intent(in)    :: cb(:,:)
+      logical,          intent(in)    :: normalize
+      real(dp),         intent(inout) :: nmin, nmax
+      complex(dp), allocatable :: psi(:,:,:)
+      real(dp) :: nrm
+      integer  :: ib, i1, i2, i3
+      allocate(psi(g%n3, g%n2, g%n1))
+      call bloch_factor(g, t, kv)
+      do ib = 1, size(cb, 2)
+         call psi_on_grid(g, t, mill, cb(:,ib), psi)
+         nrm = g%dv*sum(abs(psi)**2)
+         nmin = min(nmin, nrm); nmax = max(nmax, nrm)
+         if (normalize) psi = psi/sqrt(nrm)
+         if (fmt == 'binary') then
+            write(uo) psi
+         else
+            do i1 = 1, g%n1
+               do i2 = 1, g%n2
+                  do i3 = 1, g%n3
+                     write(uo,'("(",es24.15e3,",",es24.15e3,")")') &
+                        real(psi(i3,i2,i1)), aimag(psi(i3,i2,i1))
+                  end do
+               end do
+            end do
+         end if
+      end do
+   end subroutine write_states
+
+   subroutine report_norms(nmin, nmax, normalize)
+      real(dp), intent(in) :: nmin, nmax
+      logical,  intent(in) :: normalize
+      write(stdout,'(a,2f16.10)') ' grid norm dV sum |psi|^2: min, max =', nmin, nmax
+      if (normalize) write(stdout,'(a)') ' (states rescaled to norm 1)'
+   end subroutine report_norms
+
+   !> Open psi_file for writing: 'text' (one "(re,im)" per line) or
+   !> 'binary' (stream: header, then the complex values in the same order).
+   integer function psi_open(fname, fmt, nk, nb, g) result(u)
+      character(len=*), intent(in) :: fname, fmt
+      integer,          intent(in) :: nk, nb
+      type(qe_grid),    intent(in) :: g
+      if (fmt == 'binary') then
+         open(newunit=u, file=fname, access='stream', form='unformatted', &
+              status='replace', action='write')
+         if (nb > 0) call psi_header(u, fmt, nk, nb, g)
+      else
+         u = open_new(fname)
+      end if
+   end function psi_open
+
+   !> Header of a binary psi_file: tag, nk, nbnd, n1, n2, n3.
+   subroutine psi_header(u, fmt, nk, nb, g)
+      integer,          intent(in) :: u, nk, nb
+      character(len=*), intent(in) :: fmt
+      type(qe_grid),    intent(in) :: g
+      if (fmt == 'binary') write(u, pos=1) psi_tag, int(nk, i4), int(nb, i4), &
+         int(g%n1, i4), int(g%n2, i4), int(g%n3, i4)
+   end subroutine psi_header
 
    !> Open a pw2casino file and read its header: lattice vectors a (bohr,
    !> columns), the G-vectors gv (1/bohr, factor 2 pi included) with their
@@ -389,7 +526,7 @@ contains
       read(u, *) ng
       if (ng <= 0) call bee_error('pwfn_header', 'no G-vectors in '// &
          trim(pwfn)//' (blip format is not supported; run pw2casino with'// &
-         ' plane waves)')
+         ' blip_convert = .false., see README.md)')
       read(u, '(a)')
       allocate(gv(3,ng), mill(3,ng))
       do ig = 1, ng
@@ -405,33 +542,21 @@ contains
       read(u, *) nkf
    end subroutine pwfn_header
 
-   !> calculation = 'dipole': interband matrix elements from QE.
-   !>
-   !> For every k-point and every pair of bands n, m = 1..nbnd_out (all
-   !> bands if 0) of spin channel 'spin':
-   !>   p_nm(k) = <n k| -i grad |m k> = sum_G conj(C_n(G)) C_m(G) (k + G)
-   !> (1/bohr, with sum_G |C|^2 = 1), and, according to kind:
-   !>   'position': r_nm = -i p_nm / (e_n - e_m)  (bohr; Hartree energies),
-   !>               0 for n = m and for |e_n - e_m| < tol (eV)
-   !>   'momentum': p_nm                          (1/bohr)
-   !>   'nabla'   : <n|grad|m> = i p_nm           (1/bohr)
-   !>   'legacy'  : sum_G conj(C_n) C_m G / (e_m - e_n)^2, n /= m
-   !>               (the formula of the original BEE_dipoles.f90)
-   !> The position form uses [H, r] = -i p (atomic units), i.e. it neglects
-   !> the commutator of r with a non-local pseudopotential.
-   !> Output d_out, read by tddft with dipole_format = 'blocks': for
-   !> k = 1..nk, n = 1..nb, m = 1..nb three lines "(re,im)" for x, y, z.
+   !> calculation = 'dipole': interband matrix elements from QE's
+   !> pwfn.data (see dipole_block for the formulas). Output d_out, read by
+   !> tddft with dipole_format = 'blocks': for k = 1..nk, n = 1..nb,
+   !> m = 1..nb three lines "(re,im)" for x, y, z.
    !> Also written: band_energies.dat (eV), kpoints_pwfn.dat (1/bohr).
    subroutine pwfn_dipoles(pwfn, d_out, kind, ng_max, spin, nbnd_out, tol)
       character(len=*), intent(in) :: pwfn, d_out, kind
       integer,          intent(in) :: ng_max, spin, nbnd_out
       real(dp),         intent(in) :: tol
-      real(dp),    allocatable :: gv(:,:), e(:), es(:), gk(:)
+      real(dp),    allocatable :: gv(:,:), e(:), es(:), gk(:,:)
       integer,     allocatable :: mill(:,:)
-      complex(dp), allocatable :: c(:), cb(:,:), p(:,:,:), d(:,:,:)
-      real(dp) :: a(3,3), kv(3), de, pmax
+      complex(dp), allocatable :: c(:), cb(:,:)
+      real(dp) :: a(3,3), kv(3), pmax
       integer  :: u, uo, ub, uk, ng, ngu, nkf, ik, kk, nup, ndn, nsp, nb, &
-                  is, ib, jb, j, ig, n, m, ios
+                  is, ib, jb, j, ig, ios
       character(len=12) :: c1, c2
       if (.not. ionode) return
       call pwfn_header(pwfn, u, a, gv, mill, ng, nkf)
@@ -440,7 +565,7 @@ contains
       write(stdout,'(a,i0,a,i0,a,i0,a)') ' pwfn: ', nkf, ' k-points, ', &
          ng, ' G-vectors (', ngu, ' used)'
       write(stdout,'(a)') ' dipole matrix: '//trim(kind)
-      allocate(c(ng), gk(ngu))
+      allocate(c(ng), gk(3,ngu))
       uo = open_new(d_out)
       ub = open_new('band_energies.dat')
       uk = open_new('kpoints_pwfn.dat')
@@ -456,8 +581,8 @@ contains
          if (nbnd_out > 0) nb = nbnd_out
          if (nb > nup) call bee_error('pwfn_dipoles', 'nbnd_file is larger '// &
                                       'than the number of bands in '//trim(pwfn))
-         if (allocated(cb)) deallocate(cb, e, es, p, d)
-         allocate(cb(ngu,nb), e(nup), es(nup), p(nb,nb,3), d(nb,nb,3))
+         if (allocated(cb)) deallocate(cb, e, es)
+         allocate(cb(ngu,nb), e(nup), es(nup))
          write(uk,'(3es24.15)') kv
          do is = 1, nsp
             do ib = 1, nup
@@ -475,41 +600,10 @@ contains
             end do
          end do
          write(ub,'(10000f16.8)') hartree_ev*es
-         do j = 1, 3
-            gk = gv(j,1:ngu)
-            if (kind /= 'legacy') gk = gk + kv(j)
-            do m = 1, nb
-               c(1:ngu) = gk*cb(:,m)
-               do n = 1, nb
-                  p(n,m,j) = dot_product(cb(:,n), c(1:ngu))   ! conjg(cb) . c
-               end do
-            end do
+         do ig = 1, ngu
+            gk(:,ig) = gv(:,ig) + kv
          end do
-         d = zero
-         do m = 1, nb
-            do n = 1, nb
-               de = es(n) - es(m)
-               select case (kind)
-               case ('position')
-                  if (n /= m .and. abs(de)*hartree_ev > tol) d(n,m,:) = -zi*p(n,m,:)/de
-               case ('momentum')
-                  d(n,m,:) = p(n,m,:)
-               case ('nabla')
-                  d(n,m,:) = zi*p(n,m,:)
-               case ('legacy')
-                  if (n /= m .and. abs(de)*hartree_ev > tol) d(n,m,:) = p(n,m,:)/de**2
-               end select
-            end do
-         end do
-         pmax = max(pmax, maxval(abs(d)))
-         do n = 1, nb
-            do m = 1, nb
-               do j = 1, 3
-                  write(uo,'("(",es24.15e3,",",es24.15e3,")")') &
-                     real(d(n,m,j)), aimag(d(n,m,j))
-               end do
-            end do
-         end do
+         call dipole_block(uo, kind, tol, gk, gv(:,1:ngu), cb, es(1:nb), pmax)
       end do
       close(uk); close(ub); close(uo); close(u)
       write(c1,'(i0)') nkf; write(c2,'(i0)') nb
@@ -517,6 +611,69 @@ contains
          ' k-points x '//trim(c2)//'^2 band pairs), band_energies.dat, kpoints_pwfn.dat'
       write(stdout,'(a,es12.4)') ' largest |D| = ', pmax
    end subroutine pwfn_dipoles
+
+   !> Dipole matrix of one k-point, written to unit uo as three lines
+   !> "(re,im)" (x, y, z) per pair n = 1..nb (outer), m = 1..nb.
+   !> With kg = k + G (1/bohr) and sum_G |C|^2 = 1:
+   !>   p_nm(k) = <n k| -i grad |m k> = sum_G conj(C_n(G)) C_m(G) (k + G)
+   !> and, according to kind:
+   !>   'position': r_nm = -i p_nm / (e_n - e_m)  (bohr; Hartree energies),
+   !>               0 for n = m and for |e_n - e_m| < tol (eV)
+   !>   'momentum': p_nm                          (1/bohr)
+   !>   'nabla'   : <n|grad|m> = i p_nm           (1/bohr)
+   !>   'legacy'  : sum_G conj(C_n) C_m G / (e_m - e_n)^2, n /= m
+   !>               (the formula of the original BEE_dipoles.f90; uses gv)
+   !> The position form uses [H, r] = -i p (atomic units), i.e. it neglects
+   !> the commutator of r with a non-local pseudopotential.
+   subroutine dipole_block(uo, kind, tol, kg, gv, cb, es, pmax)
+      integer,          intent(in)    :: uo
+      character(len=*), intent(in)    :: kind
+      real(dp),         intent(in)    :: tol, kg(:,:), gv(:,:), es(:)
+      complex(dp),      intent(in)    :: cb(:,:)
+      real(dp),         intent(inout) :: pmax
+      complex(dp), allocatable :: p(:,:,:), d(:,:,:), c(:)
+      real(dp) :: de
+      integer  :: nb, n, m, j
+      nb = size(cb, 2)
+      allocate(p(nb,nb,3), d(nb,nb,3), c(size(cb,1)))
+      do j = 1, 3
+         do m = 1, nb
+            if (kind == 'legacy') then
+               c = gv(j,:)*cb(:,m)
+            else
+               c = kg(j,:)*cb(:,m)
+            end if
+            do n = 1, nb
+               p(n,m,j) = dot_product(cb(:,n), c)   ! conjg(cb) . c
+            end do
+         end do
+      end do
+      d = zero
+      do m = 1, nb
+         do n = 1, nb
+            de = es(n) - es(m)
+            select case (kind)
+            case ('position')
+               if (n /= m .and. abs(de)*hartree_ev > tol) d(n,m,:) = -zi*p(n,m,:)/de
+            case ('momentum')
+               d(n,m,:) = p(n,m,:)
+            case ('nabla')
+               d(n,m,:) = zi*p(n,m,:)
+            case ('legacy')
+               if (n /= m .and. abs(de)*hartree_ev > tol) d(n,m,:) = p(n,m,:)/de**2
+            end select
+         end do
+      end do
+      pmax = max(pmax, maxval(abs(d)))
+      do n = 1, nb
+         do m = 1, nb
+            do j = 1, 3
+               write(uo,'("(",es24.15e3,",",es24.15e3,")")') &
+                  real(d(n,m,j)), aimag(d(n,m,j))
+            end do
+         end do
+      end do
+   end subroutine dipole_block
 
    !> Advance unit u to just after the next line containing key
    !> (case-insensitive).
