@@ -38,6 +38,16 @@ module bee_hdf5
          import :: c_int, c_int64_t
          integer(c_int64_t), value :: t
       end function
+      ! C99 <fenv.h>: save the floating-point environment and stop
+      ! trapping (feholdexcept), restore it (fesetenv); see h5_open
+      integer(c_int) function feholdexcept(env) bind(C, name='feholdexcept')
+         import :: c_int64_t, c_int
+         integer(c_int64_t) :: env(*)
+      end function
+      integer(c_int) function fesetenv(env) bind(C, name='fesetenv')
+         import :: c_int64_t, c_int
+         integer(c_int64_t) :: env(*)
+      end function
       integer(c_int) function H5open() bind(C, name='H5open')
          import :: c_int
       end function
@@ -140,8 +150,18 @@ contains
    integer(c_int64_t) function h5_open(fname) result(f)
       character(len=*), intent(in) :: fname
 #ifdef BEE_HDF5
+      integer(c_int64_t) :: fenv(16)     ! holds a C fenv_t (<= 128 bytes)
+      integer(c_int) :: ierr, i0
       if (.not. initialised) then
-         if (H5open() < 0) call bee_error('h5_open', 'H5open failed')
+         ! HDF5 1.14.0-1.14.3 probes the floating-point formats when it
+         ! starts and raises 'invalid' on purpose (fixed in 1.14.4); with
+         ! trapping builds (BUILD=debug: -fpe0, -ffpe-trap) that stops BEE.
+         ! Traps are off during H5open; then the previous floating-point
+         ! environment (traps and flags, x87 and SSE) is restored.
+         i0 = feholdexcept(fenv)
+         ierr = H5open()
+         if (i0 == 0) i0 = fesetenv(fenv)
+         if (ierr < 0) call bee_error('h5_open', 'H5open failed')
          ! silence the library's own error stack printout
          if (H5Eset_auto2(0_c_int64_t, c_null_funptr, c_null_ptr) < 0) continue
          initialised = .true.

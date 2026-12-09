@@ -52,9 +52,9 @@ The references are listed at the end.
 Every step is one run of \code{bee.x}; it reads files written by the
 steps before it.
 \begin{enumerate}
-\item Quantum ESPRESSO: \code{pw.x} (scf, then nscf) on the full k-point
-mesh (\code{nosym}, \code{noinv}; \code{calculation='kmesh'} writes the
-card). For DMFT, \code{projwfc.x} gives the projected DOS.
+\item Quantum ESPRESSO: \code{pw.x} (scf, then nscf) on a uniform k-point
+mesh, with or without symmetry (section~\ref{sec:symmetry}). For DMFT,
+\code{projwfc.x} gives the projected DOS.
 \item \code{import}: reads the save directory once and writes the
 wavefunctions on the grid (\code{psi\_file}), the dipole matrix, the
 density, the weights and the band energies (section~\ref{sec:import}).
@@ -207,8 +207,8 @@ as a stream file (header \code{BEEPSI01}, $n_k$, $n_b$, $n_1$, $n_2$, $n_3$,
 then the complex values in the order of the text file); \code{read\_psi\_bands}
 recognises it by the header and checks it against the input.
 
-\subsection*{Modules \code{bee\_qe\_save}, \code{bee\_hdf5} and
-\code{bee\_import}}\label{sec:import}
+\subsection*{Modules \code{bee\_qe\_save}, \code{bee\_hdf5},
+\code{bee\_symmetry} and \code{bee\_import}}\label{sec:import}
 \begin{description}
 \item[\code{qe\_save\_read}] Reads the \code{<output>} part of
 \code{prefix.save/data-file-schema.xml} with a small tag scanner: lattice
@@ -216,8 +216,10 @@ vectors $\mathbf a_j$ (bohr), reciprocal vectors $\mathbf b_j$ (stored in
 $2\pi/a$, converted to bohr$^{-1}$), FFT grid, number of bands and
 electrons, spin (\code{lsda}, \code{noncolin}), the Monkhorst--Pack mesh
 and, for every k-point, $\bk$ (converted to bohr$^{-1}$), the weight and
-the energies (Hartree). It also finds whether the wavefunctions are in
-\code{wfcN.hdf5} or \code{wfcN.dat} files.
+the energies (Hartree), the atomic positions and the crystal symmetry
+operations used by \code{pw.x} (matrices and fractional translations). It
+also finds whether the wavefunctions are in \code{wfcN.hdf5} or
+\code{wfcN.dat} files.
 \item[\code{qe\_read\_wfc}] Miller indices $m_j$ ($\mathbf G=\sum_j
 m_j\mathbf b_j$) and coefficients $C_{n\bk}(\mathbf G)$ of bands
 $1..n_b$ of one k-point, from \code{wfcN.hdf5} (datasets
@@ -228,23 +230,51 @@ the Fortran file \code{wfcN.dat}.
 every compiler); compiled with \code{make HDF5=yes}.
 \item[\code{kmesh\_crystal}] The full mesh $k_j=(i_j-1)/N_j+s_j/(2N_j)$
 in crystal coordinates, in the order of QE's automatic grid.
-\item[\code{check\_full\_mesh}] Maps every k-point of the save directory
-to the mesh ($k_j N_j-s_j/2$ must be an integer, modulo $N_j$), and
-requires each mesh point exactly once and equal weights. A mesh reduced by
-symmetry (IBZ points with unequal weights) is rejected: the kernels
-$F(\bk,\bq)$ couple pairs of k-points, and the weights of the irreducible
-wedge do not apply to pairs.
-\item[\code{run\_import}] \code{calculation='import'}: the checks above,
-then one pass over the k-points: grid states (as \code{pwfn\_to\_psi};
+\item[\code{sym\_setup}]\label{sec:symmetry} The kernels
+$F(\bk,\bq)$ couple pairs of k-points, so BEE needs the states on every
+point of the mesh; the weights of the irreducible wedge do not apply to
+pairs. A symmetry $\{R|\mathbf t\}$ maps $\br\to R\br+\mathbf t$; if
+$\psi_{n\bk}$ is an eigenstate, $\psi_{n\bk}(R^{-1}(\br-\mathbf t))$ is an
+eigenstate at $R\bk$ with the same energy, and time reversal gives
+$\psi_{n\bk}^*$ at $-\bk$ (collinear spin). \code{sym\_setup} converts the
+operations of the XML file to Cartesian form and checks that each one maps
+every atom onto an atom of the same species; this check also selects the
+convention of the matrices in the file. $R$ acts on crystal coordinates of
+$\bk$ and on Miller indices as an integer matrix.
+\item[\code{kmesh\_map}] For every point of the full mesh, in
+\code{kmesh\_crystal} order, the saved k-point, operation and time
+reversal flag that produce it ($k_j N_j-s_j/2$ must be an integer; the
+identity is tried first, so saved points are used as they are), and the
+reciprocal-lattice vector $\mathbf G_0$ that brings $\pm R\bk$ back to the
+mesh point. It stops if a mesh point is not reached or if the number of
+mesh points reached from a saved k-point (its star) does not match its
+QE weight. A run with \code{nosym} and \code{noinv} is the case where
+every point is reached by the identity.
+\item[\code{unfold\_wfc}] The state at the mesh point from the saved
+coefficients:
+\[
+C_{R\bk}(R\mathbf G)=C_{\bk}(\mathbf G)\,
+e^{-iR(\bk+\mathbf G)\cdot\mathbf t},\qquad
+C_{-\bk}(-\mathbf G)=C_{\bk}(\mathbf G)^*,
+\]
+then $\mathbf G\to\mathbf G-\mathbf G_0$. Only the Miller indices of the
+state are relabelled (no G-vector table, no FFT), and the fractional
+translations need not fit the FFT grid. The unfolded states differ from
+those of a \code{nosym} run by a phase per state (a unitary mixing within
+a degenerate group), which leaves energies, densities, $|D_{vc}|$, kernels
+and the exciton and trion energies unchanged.
+\item[\code{run\_import}] \code{calculation='import'}: the steps above,
+then one pass over the full mesh: grid states (as \code{pwfn\_to\_psi};
 $n_1,n_2,n_3=0$ selects the FFT grid of QE) and dipoles (as
 \code{pwfn\_dipoles}, with $\bk+\mathbf G$ from the Miller indices), and
-the files \code{weight\_file} ($\bk$ in $2\pi/a$, weights of QE),
+the files \code{weight\_file} ($\bk$ in $2\pi/a$, equal weights with
+the sum of QE),
 \code{kpoints.dat}, \code{band\_energies.dat}, \code{energy\_file}
 ($\epsilon_{ic}$). Finally the density of bands $1..n_{\rm occ}$
 ($n_{\rm occ}=N_{\rm el}/2$ by default) as in \code{calculation='density'}.
 \item[\code{run\_kmesh}] \code{calculation='kmesh'}: writes the
-\code{K\_POINTS crystal} card of the full mesh (weights 1) for the nscf
-run.
+\code{K\_POINTS crystal} card of the full mesh (weights 1) for an nscf
+run without symmetry.
 \end{description}
 
 %======================================================================

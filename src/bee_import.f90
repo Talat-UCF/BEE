@@ -12,8 +12,11 @@
 !>   dipole_file      interband dipole matrix (write_dipole)
 !>   density_file     n, |grad n|, lap n from bands 1..n_occ (write_density)
 !> It replaces the separate 'psi', 'dipole' and 'density' runs (which stay
-!> available for pw2casino files). The k-points must be the full uniform
-!> mesh (nscf with nosym = .true., noinv = .true.); this is checked.
+!> available for pw2casino files). The QE run can use symmetry: the
+!> irreducible k-points are unfolded to the full uniform mesh with the
+!> symmetry operations of the save directory (module bee_symmetry); a run
+!> with nosym = .true., noinv = .true. is read as it is. All files list
+!> the full mesh in the order of QE's automatic grid (k3 fastest).
 !> At the end the values to use in the inputs of the next steps (nk, a1,
 !> a2, a3, n1, n2, n3) are printed.
 !>
@@ -27,10 +30,20 @@ module bee_import
    use bee_qe,       only: qe_grid, grid_dft, grid_setup, grid_dft_setup,   &
                            write_states, report_norms, psi_open, dipole_block
    use bee_qe_save
+   use bee_symmetry
    use bee_density,  only: run_density
    implicit none
    private
    public :: run_import, run_kmesh
+
+   !> States of one saved k-point, kept in memory while the mesh is unfolded
+   type :: wfc_store
+      integer,     allocatable :: mill(:,:)
+      complex(dp), allocatable :: c(:,:)
+   end type wfc_store
+
+   !> saved states are kept in memory (each file read once) below this size
+   real(dp), parameter :: keep_bytes = 4.0e9_dp
 
 contains
 
@@ -38,12 +51,19 @@ contains
       type(qe_save)  :: s
       type(qe_grid)  :: g
       type(grid_dft) :: t
-      integer,     allocatable :: imesh(:), mill(:,:)
-      complex(dp), allocatable :: c(:,:)
+      type(sym_op), allocatable :: ops(:)
+      type(kmap),   allocatable :: map(:)
+      type(wfc_store), allocatable :: store(:)
+      integer,     allocatable :: mill(:,:), mill0(:,:)
+      complex(dp), allocatable :: c(:,:), c0(:,:)
       real(dp),    allocatable :: kg(:,:), gv(:,:)
       real(dp) :: tpiba, nmin, nmax, pmax, gap, sync
-      integer  :: mesh(3), ik, ig, nb, ngu, npol, u, ub, uk, ue, uv, up, ud, nbw
-      character(len=64) :: c1
+      integer  :: mesh(3), shift(3), ik, im, ig, nb, ngu, npol, u, ub, uk, ue, uv, &
+                  up, ud, nbw, nkf, nunf, last
+      real(dp) :: wf
+      logical  :: keep
+      character(len=64)  :: c1
+      character(len=128) :: syminfo
 
       call require(len_trim(qe_save_dir) > 0, 'qe_save_dir must be set'// &
                    ' (outdir/prefix.save of the QE run)')
@@ -61,14 +81,17 @@ contains
       if (all(mesh == 0)) mesh = s%mp
       call require(all(mesh > 0), 'the QE run has an explicit k-point list:'// &
                    ' give k_mesh (and k_shift) in &kernel')
-      if (all(k_mesh == 0)) then
-         call check_full_mesh(s, mesh, s%mp_shift, imesh)
-      else
-         call check_full_mesh(s, mesh, k_shift, imesh)
-      end if
+      shift = k_shift
+      if (all(k_mesh == 0)) shift = s%mp_shift
+      ! symmetry operations (checked on the atoms) and the source of every
+      ! mesh point: a saved k-point, rotated and/or time reversed
+      call sym_setup(s, ops, syminfo)
+      call kmesh_map(s, ops, mesh, shift, map, nunf)
+      nkf = size(map)
+      wf = sum(s%wk)/nkf                  ! equal weights, same sum as QE
 
       ! values for this and the later steps
-      nk = s%nks
+      nk = nkf
       a1 = s%avec(:,1); a2 = s%avec(:,2); a3 = s%avec(:,3)
       if (n1 == 0 .and. n2 == 0 .and. n3 == 0) then
          n1 = s%nr(1); n2 = s%nr(2); n3 = s%nr(3)
@@ -92,11 +115,18 @@ contains
 
       if (ionode) then
          write(stdout,'(a)') ' QE save directory: '//trim(qe_save_dir)
-         write(stdout,'(a,i0,a,i0,a,f8.3,a,i0)') ' k-points: ', s%nks, &
+         write(stdout,'(a,i0,a,i0,a,f8.3,a,i0)') ' saved k-points: ', s%nks, &
             ', bands: ', s%nbnd, ', electrons: ', s%nelec, ', spin channels: ', s%nspin
          write(c1,'(i0," x ",i0," x ",i0)') mesh
-         write(stdout,'(a)') ' full mesh '//trim(c1)//' found (all points,'// &
-            ' equal weights)'
+         write(stdout,'(a)') ' symmetry: '//trim(syminfo)
+         if (nunf == 0) then
+            write(stdout,'(a)') ' full mesh '//trim(c1)//' found (all points,'// &
+               ' equal weights)'
+         else
+            write(stdout,'(a,i0,a,i0,a)') ' full mesh '//trim(c1)//' unfolded: ', &
+               nkf - nunf, ' saved k-points used as they are, ', nunf, &
+               ' obtained by symmetry'
+         end if
          write(stdout,'(a,3i6)') ' FFT grid of QE:', s%nr
          write(stdout,'(a,a)') ' wavefunction files: ', trim(s%wfc_ext)
          if (n_occ > 0 .and. n_occ < s%nbnd .and. s%nspin == 1) then
@@ -112,25 +142,26 @@ contains
          uk = open_new(kpoints_file)
          ub = open_new('band_energies.dat')
          write(uk,'(a)') '#  ik   k (1/bohr, Cartesian)                 '// &
-            '        k (crystal)                         mesh index'
-         do ik = 1, s%nks
-            write(u,'(3f18.10,f20.12)') s%xk(:,ik)/tpiba, s%wk(ik)
-            write(uk,'(i6,3f14.8,3x,3f12.8,i8)') ik, s%xk(:,ik), &
-               k_cart_to_crystal(s, s%xk(:,ik)), imesh(ik)
+            '        k (crystal)                     QE k-point  symmetry  time rev.'
+         do im = 1, nkf
+            ik = map(im)%ik
+            write(u,'(3f18.10,f20.12)') map(im)%xk/tpiba, wf
+            write(uk,'(i6,3f14.8,3x,3f12.8,i10,i8,l8)') im, map(im)%xk, &
+               k_cart_to_crystal(s, map(im)%xk), ik, map(im)%isym, map(im)%tr
             write(ub,'(10000f16.8)') hartree_ev*s%et(:,ik,psi_spin)
          end do
          close(u); close(uk); close(ub)
          if (ic > 0) then
             ue = open_new(energy_file)
-            do ik = 1, s%nks
-               write(ue,'(es24.15)') s%et(ic,ik,psi_spin)
+            do im = 1, nkf
+               write(ue,'(es24.15)') s%et(ic,map(im)%ik,psi_spin)
             end do
             close(ue)
          end if
          if (iv > 0 .and. len_trim(energy_v_file) > 0) then
             uv = open_new(energy_v_file)
-            do ik = 1, s%nks
-               write(uv,'(es24.15)') s%et(iv,ik,psi_spin)
+            do im = 1, nkf
+               write(uv,'(es24.15)') s%et(iv,map(im)%ik,psi_spin)
             end do
             close(uv)
          end if
@@ -139,33 +170,56 @@ contains
          call grid_setup(n1, n2, n3, a1, a2, a3, g)
          if (write_psi) then
             call grid_dft_setup(g, psi_phase, t)
-            up = psi_open(psi_file, psi_format, s%nks, nb, g)
+            up = psi_open(psi_file, psi_format, nkf, nb, g)
          end if
          if (write_dipole) ud = open_new(dipole_file)
          nmin = huge(1.0_dp); nmax = 0.0_dp; pmax = 0.0_dp
          nbw = nb
          if (write_dipole .or. write_psi) then
-            do ik = 1, s%nks
-               call qe_read_wfc(s, ik, psi_spin, nbw, mill, c, npol)
-               if (npol /= 1) call bee_error('run_import', 'spinor wavefunctions'// &
-                                             ' are not supported yet')
-               ngu = size(mill, 2)
+            last = 0
+            keep = .false.
+            allocate(store(s%nks))
+            do im = 1, nkf
+               ik = map(im)%ik
+               if (ik /= last) then
+                  if (allocated(store(ik)%c)) then
+                     mill0 = store(ik)%mill
+                     c0 = store(ik)%c
+                  else
+                     call qe_read_wfc(s, ik, psi_spin, nbw, mill0, c0, npol)
+                     if (npol /= 1) call bee_error('run_import', 'spinor'// &
+                                                   ' wavefunctions are not supported yet')
+                     ! keep all saved states in memory if they are small
+                     ! (a symmetry run has few k-points); else read again
+                     if (last == 0) keep = nunf > 0 .and. &
+                        1.2_dp*16.0_dp*size(c0, kind=i8)*s%nks < keep_bytes
+                     if (keep) then
+                        store(ik)%mill = mill0
+                        store(ik)%c = c0
+                     end if
+                  end if
+                  last = ik
+               end if
+               ngu = size(mill0, 2)
                if (n_g_max > 0) ngu = min(ngu, n_g_max)
-               if (write_psi) call write_states(up, psi_format, g, t, s%xk(:,ik), &
-                  mill(:,1:ngu), c(1:ngu,:), psi_normalize, nmin, nmax)
+               mill = mill0(:,1:ngu)
+               c = c0(1:ngu,:)
+               call unfold_wfc(s, ops(map(im)%isym), map(im), s%xk(:,ik), mill, c)
+               if (write_psi) call write_states(up, psi_format, g, t, map(im)%xk, &
+                  mill, c, psi_normalize, nmin, nmax)
                if (write_dipole) then
                   if (allocated(kg)) deallocate(kg, gv)
                   allocate(kg(3,ngu), gv(3,ngu))
                   do ig = 1, ngu
                      gv(:,ig) = matmul(s%bvec, real(mill(:,ig), dp))
-                     kg(:,ig) = gv(:,ig) + s%xk(:,ik)
+                     kg(:,ig) = gv(:,ig) + map(im)%xk
                   end do
                   call dipole_block(ud, dipole_kind, dipole_tol, kg, gv, &
-                                    c(1:ngu,:), s%et(1:nb,ik,psi_spin), pmax)
+                                    c, s%et(1:nb,ik,psi_spin), pmax)
                end if
             end do
          end if
-         write(c1,'(i0," k-points x ",i0," bands")') s%nks, nb
+         write(c1,'(i0," k-points x ",i0," bands")') nkf, nb
          if (write_psi) then
             close(up)
             write(stdout,'(a)') ' written '//trim(psi_file)//' ('//trim(c1)// &

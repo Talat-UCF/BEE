@@ -4,9 +4,9 @@
 ! band_energies.dat and energy (band ic). At the end it prints nk, a1,
 ! a2, a3, n1, n2, n3 for the inputs of the next steps.
 !
-! QE: the k-points must be the full uniform mesh with equal weights, so
-! run the nscf with nosym = .true. and noinv = .true. in &SYSTEM.
-! calculation = 'kmesh' (k_mesh = 24, 24, 1) writes the K_POINTS card.
+! QE: a uniform mesh (K_POINTS automatic), with or without symmetry. The
+! irreducible k-points of a run with symmetry are unfolded to the full
+! mesh; a run with nosym = .true. and noinv = .true. is read as it is.
 ! If prefix.save holds wfcN.hdf5 files, build BEE with "make HDF5=yes".
 &control
   calculation = 'import'
