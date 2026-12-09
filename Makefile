@@ -7,6 +7,7 @@
 #  make COMPILER=gnu MPI=no   GNU gfortran, serial
 #  make BUILD=debug           checks, traceback, no optimisation
 #  make check                 build and run the regression test
+#  make check RUN="mpirun -np 2"   same, with 2 MPI processes
 #  make clean
 # ======================================================================
 # Recipe lines start with '> ' instead of a TAB, so the file survives
@@ -16,6 +17,7 @@
 COMPILER ?= intel
 MPI      ?= yes
 BUILD    ?= release
+RUN      ?=
 
 SRCDIR := src
 OBJDIR := build
@@ -104,10 +106,10 @@ COMPARE = awk '{d=$$2-$$4; if(d<0)d=-d; if(d>m)m=d} END{printf "   max |dE| = %.
 
 check: $(TARGET)
 > @echo " trion, weighting = 'legacy' (original code):"
-> @cd examples/trion && ../../$(TARGET) bee_legacy.in > bee_legacy.out
+> @cd examples/trion && $(RUN) ../../$(TARGET) bee_legacy.in > bee_legacy.out
 > @paste examples/trion/Eq0 examples/trion/Eq0_legacy.ref | $(COMPARE)
 > @echo " trion, weighting = 'auto':"
-> @cd examples/trion && ../../$(TARGET) bee.in > bee.out
+> @cd examples/trion && $(RUN) ../../$(TARGET) bee.in > bee.out
 > @paste examples/trion/Eq0 examples/trion/Eq0.ref | $(COMPARE)
 
 clean:
