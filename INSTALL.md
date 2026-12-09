@@ -28,9 +28,8 @@ Other Intel builds:
     make BUILD=debug                  # -O0 -g -traceback -check all -fpe0
     make clean
 
-If your Intel MPI has no `mpiifx`, use the classic wrapper with ifx:
-
-    make FC="mpiifort -fc=ifx"
+If your Intel MPI has no `mpiifx` (versions before 2021.11), the Makefile
+uses the classic wrapper with ifx, `mpiifort -fc=ifx`, by itself.
 
 ## 2. GNU compilers
 
@@ -51,7 +50,8 @@ To use another LAPACK, for example OpenBLAS:
 | `MPI`      | `yes`, `no`         | `yes`     |
 | `BUILD`    | `release`, `debug`  | `release` |
 | `FC`       | any compiler        | chosen from `COMPILER` and `MPI` |
-| `FFLAGS`   | any flags           | chosen from `COMPILER` and `BUILD` |
+| `FFLAGS`   | any flags (command line only) | chosen from `COMPILER` and `BUILD`; an `FFLAGS` set in the shell environment is ignored |
+| `FFLAGS_EXTRA` | flags added to those of `BUILD` | none (e.g. `-xHost`) |
 | `LAPACK`   | link line           | `-qmkl=sequential` (intel), `-llapack -lblas` (gnu) |
 | `HDF5`     | `yes`, `no`         | `no` |
 | `HDF5_LIBS`| link line for HDF5  | `-lhdf5` |
@@ -68,8 +68,9 @@ If `ls outdir/prefix.save` shows `wfc1.hdf5`, build BEE with HDF5:
 On Debian/Ubuntu: `sudo apt install libhdf5-dev` and
 `make HDF5=yes HDF5_LIBS=-lhdf5_serial`. At run time the library must be
 found: add its directory to `LD_LIBRARY_PATH` if `bee.x` reports a missing
-`libhdf5.so`. With `HDF5=yes`, `make check` also runs the import test on
-`tests/si/si.save`.
+`libhdf5.so`. With `HDF5=yes`, `make check` also runs the import tests on
+`tests/si/si.save` (full mesh) and `tests/si/si_ibz.save` (irreducible
+k-points, unfolded by symmetry and compared with the full mesh).
 
 ## 4. Running
 
@@ -101,7 +102,8 @@ Example SLURM script:
 ## 5. Troubleshooting
 
 * `mpiifx: command not found`: load `impi/2021.15` after `intel/2024.2`,
-  or use `make FC="mpiifort -fc=ifx"`.
+  or use `make FC="mpiifort -fc=ifx"` (the Makefile does this by itself
+  when `mpiifx` is missing).
 * Undefined reference to `zheev_` or `zgeev_`: the LAPACK link line is
   missing; set `LAPACK=...`.
 * Segmentation fault right at the start of `kernel` on large grids: the

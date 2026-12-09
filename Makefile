@@ -43,10 +43,15 @@ else
 endif
 
 # Compiler: mpiifx / ifx / mpif90 / gfortran, unless FC is given
-# on the command line or in the environment (make's built-in FC is f77)
+# on the command line or in the environment (make's built-in FC is f77).
+# Intel MPI before 2021.11 has no mpiifx: then mpiifort -fc=ifx is used.
 ifeq ($(origin FC),default)
   ifeq ($(COMPILER),intel)
-    FC := $(if $(filter yes,$(MPI)),mpiifx,ifx)
+    ifeq ($(MPI),yes)
+      FC := $(if $(shell command -v mpiifx 2>/dev/null),mpiifx,mpiifort -fc=ifx)
+    else
+      FC := ifx
+    endif
   else
     FC := $(if $(filter yes,$(MPI)),mpif90,gfortran)
   endif
@@ -65,22 +70,27 @@ else
   HDF5_LIBS :=
 endif
 
-FFLAGS ?= $(FFLAGS_$(BUILD))
+# Flags come from BUILD; an FFLAGS set in the shell environment (some
+# modules do that) is ignored. To add flags: make FFLAGS_EXTRA="..."
+# (or replace them all with make FFLAGS="..." on the command line).
+ifneq ($(origin FFLAGS),command line)
+  FFLAGS := $(FFLAGS_$(BUILD)) $(FFLAGS_EXTRA)
+endif
 
 # Source files in dependency order
 SRCS := bee_kinds.f90 bee_parallel.F90 bee_variables.f90 bee_io.f90  \
         bee_input.f90 bee_qe.f90 bee_hdf5.F90 bee_qe_save.f90         \
-        bee_xc.f90 bee_density.f90 bee_import.f90                     \
+        bee_symmetry.f90 bee_xc.f90 bee_density.f90 bee_import.f90    \
         bee_kernels.f90 bee_casida.f90 bee_dmft.f90 bee_fxc.f90       \
         bee_fft.f90 bee_tddft.f90 bee.f90
 OBJS := $(addprefix $(OBJDIR)/,$(addsuffix .o,$(basename $(SRCS))))
 
 CHECKS := check-trion
 ifeq ($(HDF5),yes)
-  CHECKS += check-import
+  CHECKS += check-import check-unfold
 endif
 
-.PHONY: all clean check check-trion check-import
+.PHONY: all clean check check-trion check-import check-unfold
 
 all: $(TARGET)
 
@@ -104,10 +114,12 @@ $(OBJDIR)/bee_input.o:     $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_io.o
 $(OBJDIR)/bee_qe.o:        $(OBJDIR)/bee_io.o
 $(OBJDIR)/bee_hdf5.o:      $(OBJDIR)/bee_parallel.o
 $(OBJDIR)/bee_qe_save.o:   $(OBJDIR)/bee_hdf5.o $(OBJDIR)/bee_io.o
+$(OBJDIR)/bee_symmetry.o:  $(OBJDIR)/bee_qe_save.o
 $(OBJDIR)/bee_xc.o:        $(OBJDIR)/bee_kinds.o
 $(OBJDIR)/bee_density.o:   $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_qe.o
 $(OBJDIR)/bee_import.o:    $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_qe.o \
-                           $(OBJDIR)/bee_qe_save.o $(OBJDIR)/bee_density.o
+                           $(OBJDIR)/bee_qe_save.o $(OBJDIR)/bee_symmetry.o \
+                           $(OBJDIR)/bee_density.o
 $(OBJDIR)/bee_kernels.o:   $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_qe.o $(OBJDIR)/bee_xc.o \
                            $(OBJDIR)/bee_density.o
 $(OBJDIR)/bee_casida.o:    $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_qe.o
@@ -148,6 +160,16 @@ check-import: $(TARGET)
 > @echo " import of the QE save directory tests/si/si.save:"
 > @cd tests/si && $(RUN) ../../$(TARGET) import.in > import.out
 > @$(CHECK_IMPORT) tests/si/import.out
+
+# Irreducible k-points of the same Si (QE with symmetry), unfolded by BEE:
+# energies, density and dipoles must agree with the nosym run above
+check-unfold: check-import
+> @echo " import of tests/si/si_ibz.save (8 k-points, unfolded by symmetry):"
+> @cd tests/si/ibz && $(RUN) ../../../$(TARGET) import.in > import.out
+> @grep "full mesh" tests/si/ibz/import.out
+> @grep -q "8 saved k-points used as they are, 56 obtained by symmetry" \
+          tests/si/ibz/import.out || { echo "   TEST FAILED"; exit 1; }
+> @bash tests/compare_import.sh tests/si tests/si/ibz 4
 
 clean:
 > rm -rf $(OBJDIR) $(BINDIR)

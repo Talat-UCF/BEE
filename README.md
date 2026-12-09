@@ -18,8 +18,8 @@ One executable, `bee.x`. The `calculation` keyword selects the task:
 
 | `calculation` | Type     | What it does |
 |---------------|----------|--------------|
-| `import`      | QE data  | Reads the QE save directory (`outdir/prefix.save`) in one run and writes everything later steps need: wavefunctions psi_nk(r) on the grid (exact), dipole matrix, density, k-point weights, band energies. Checks that the k-points are the full uniform mesh. **Default route.** |
-| `kmesh`       | QE data  | Writes the `K_POINTS crystal` card of the full k-point mesh for the QE nscf run. |
+| `import`      | QE data  | Reads the QE save directory (`outdir/prefix.save`) in one run and writes everything later steps need: wavefunctions psi_nk(r) on the grid (exact), dipole matrix, density, k-point weights, band energies. The QE run may use symmetry: BEE unfolds the irreducible k-points to the full uniform mesh (checked on the atoms and the QE weights). **Default route.** |
+| `kmesh`       | QE data  | Writes the `K_POINTS crystal` card of the full k-point mesh, for a QE nscf run without symmetry (optional). |
 | `psi`         | QE data  | Older route: real-space wavefunctions from `pw.x -pw2casino` (`prefix.pwfn.data`), plus band energies and k-points. |
 | `dipole`      | QE data  | Older route: interband dipole matrix D_nm(k) (position, momentum or gradient form) from the same pw2casino file. |
 | `density`     | static   | Ground-state density n(r), \|grad n\|, lap n and the two-point density \|gamma(r,r')\|^2 on the real-space grid, from the occupied QE wavefunctions. |
@@ -36,16 +36,17 @@ One executable, `bee.x`. The `calculation` keyword selects the task:
 Each step is one run of `bee.x` with its own input file; every step reads
 files written by the steps before it.
 
-    QE: pw.x scf -> pw.x nscf (full k-mesh: nosym, noinv) [+ projwfc.x]
+    QE: pw.x scf -> pw.x nscf (uniform k-mesh, with or without symmetry) [+ projwfc.x]
       -> import
       -> kernel -> exciton | trion
       -> dmft -> (analytic continuation) -> fxc
       -> tddft | qed_tddft
 
 1. **Quantum ESPRESSO.** Run `pw.x` (scf, then nscf with the bands you
-   need) on a k-point mesh with `nosym = .true.` and `noinv = .true.`,
-   so that the save directory holds every point of the mesh with equal
-   weights. `calculation = 'kmesh'` writes the matching `K_POINTS` card.
+   need) on a uniform k-point mesh (`K_POINTS automatic`). Symmetry can
+   stay on: `import` rebuilds the states on the full mesh from the
+   irreducible k-points. A run with `nosym = .true.` and `noinv = .true.`
+   (all mesh points, equal weights) is read as it is.
    QE built with or without HDF5 both work (HDF5 needs `make HDF5=yes`).
    For DMFT, also run `projwfc.x` (projected DOS).
 2. **`import`** reads `outdir/prefix.save` once and writes `psi_file`
@@ -175,7 +176,7 @@ equations behind every option are in `docs/bee_subroutines.tex`.
 
 | calculation | Files |
 |-------------|-------|
-| import  | `psi_file`, `dipole_file`, `density.dat`, `weight.dat`, `kpoints.dat` (Cartesian and crystal k, mesh index), `band_energies.dat`, `energy` (band `ic`, Hartree) |
+| import  | `psi_file`, `dipole_file`, `density.dat`, `weight.dat`, `kpoints.dat` (full mesh: Cartesian and crystal k, source QE k-point, symmetry operation, time reversal), `band_energies.dat`, `energy` (band `ic`, Hartree); all in mesh order |
 | kmesh   | `kpoints_card.txt` (`K_POINTS crystal` card for the nscf run) |
 | psi     | `psi_file`, `band_energies.dat` (band energies in eV, one line per k-point), `kpoints_pwfn.dat` |
 | dipole  | `dipole_file` (k, n, m: three lines x, y, z), `band_energies.dat`, `kpoints_pwfn.dat` |
@@ -191,7 +192,9 @@ equations behind every option are in `docs/bee_subroutines.tex`.
 
     src/            Fortran sources (one module per file)
     examples/       one input per calculation; examples/trion holds the trion regression tests
-    tests/          regression data: tests/si/si.save (QE save directory of bulk Si)
+    tests/          regression data: QE save directories of bulk Si, full mesh
+                    (tests/si/si.save) and irreducible k-points (tests/si/si_ibz.save);
+                    compare_import.sh compares two import runs
     docs/           bee_subroutines.tex: physics and numerics of every routine
     legacy/         the original stand-alone programs, kept for reference
     Makefile        build system (Intel or GNU, with or without MPI)

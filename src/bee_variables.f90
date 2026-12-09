@@ -20,7 +20,7 @@ module bee_variables
    !> 'density' : n, |grad n|, lap n (and n(r,r')) from the wavefunctions
    !> 'import'  : read the QE save directory: psi_file, dipole_file,
    !>             density_file, weights, energies (one run; default route)
-   !> 'kmesh'   : K_POINTS card of the full k-point mesh for the QE nscf run
+   !> 'kmesh'   : K_POINTS card of the full k-point mesh (QE nscf without symmetry)
    !> 'psi'     : psi_file on the real-space grid from QE's pwfn.data
    !> 'dipole'  : dipole_file (interband dipole matrix) from QE's pwfn.data
    !> 'tddft'   : real-time density-matrix TDDFT (high harmonics)

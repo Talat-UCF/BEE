@@ -97,6 +97,8 @@ examples/import/kpoints_card.txt
 # ---- outputs written by make check in tests/ (keep inputs and si.save)
 tests/*/*.dat
 tests/*/energy
+tests/*/*/*.dat
+tests/*/*/energy
 # ---- LaTeX
 docs/*.aux
 docs/*.log
