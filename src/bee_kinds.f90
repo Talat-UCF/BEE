@@ -6,6 +6,7 @@ module bee_kinds
    private
 
    integer, parameter, public :: dp = real64     !< double precision real/complex
+   integer, parameter, public :: i4 = int32      !< 32-bit integer (file headers)
    integer, parameter, public :: i8 = int64      !< 64-bit integer (large counters)
 
    integer, parameter, public :: stdout = output_unit

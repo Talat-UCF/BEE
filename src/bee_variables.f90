@@ -18,6 +18,9 @@ module bee_variables
    !> 'dmft'    : Matsubara DMFT with the IPT impurity solver
    !> 'fxc'     : dynamical xc kernel f_xc(omega) from a DMFT self-energy
    !> 'density' : n, |grad n|, lap n (and n(r,r')) from the wavefunctions
+   !> 'import'  : read the QE save directory: psi_file, dipole_file,
+   !>             density_file, weights, energies (one run; default route)
+   !> 'kmesh'   : K_POINTS card of the full k-point mesh for the QE nscf run
    !> 'psi'     : psi_file on the real-space grid from QE's pwfn.data
    !> 'dipole'  : dipole_file (interband dipole matrix) from QE's pwfn.data
    !> 'tddft'   : real-time density-matrix TDDFT (high harmonics)
@@ -85,6 +88,22 @@ module bee_variables
    logical  :: psi_normalize = .false. !< rescale to dV sum_r |psi|^2 = 1
    real(dp) :: dipole_tol = 1.0e-3_dp  !< eV; pairs closer in energy get
                                        !< no position dipole ('dipole' run)
+   ! calculation = 'import' reads the QE save directory and also uses
+   ! psi_file, n1, n2, n3 (all 0 = FFT grid of QE), nbnd_file (0 = all),
+   ! psi_phase, n_g_max, psi_spin, psi_normalize, dipole_file, dipole_kind,
+   ! dipole_tol, n_occ (0 = nelec/2), iv, ic, weight_file, energy_file,
+   ! energy_v_file; calculation = 'kmesh' uses k_mesh and k_shift.
+   character(len=len_path) :: qe_save_dir = ' '   !< outdir/prefix.save
+   !> full k-point mesh; 0 0 0 = the Monkhorst-Pack mesh of the QE run
+   integer  :: k_mesh(3)  = 0
+   integer  :: k_shift(3) = 0          !< 0 or 1, as in QE K_POINTS automatic
+   logical  :: write_psi     = .true.  !< 'import': psi_file
+   logical  :: write_dipole  = .true.  !< 'import': dipole_file
+   logical  :: write_density = .true.  !< 'import': density_file
+   !> psi_file format: 'text' ("(re,im)" lines) or 'binary' (stream file,
+   !> about 4 times smaller and much faster; read by every later step)
+   character(len=8) :: psi_format = 'text'
+   character(len=len_path) :: kpoints_file = 'kpoints.dat'
 
    ! ============================================================ &casida
    character(len=len_path) :: kernel_file = 'F_tr_kq_LR.dat' !< e-h kernel

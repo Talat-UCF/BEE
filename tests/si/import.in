@@ -1,0 +1,11 @@
+! Regression test (make check with HDF5=yes): import of the QE save
+! directory of bulk Si (LDA, Si.pz-vbc.UPF, ecutwfc 12 Ry, 8 bands, full
+! 4x4x4 mesh with nosym/noinv, scf.in in this folder).
+&control
+  calculation = 'import'
+/
+&kernel
+  qe_save_dir = 'si.save'
+  iv = 4, ic = 5
+  psi_format = 'binary'
+/
