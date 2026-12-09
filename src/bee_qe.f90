@@ -7,7 +7,9 @@
 !>
 !> pwfn_to_psi converts the formatted file prefix.pwfn.data written by
 !> "pw.x -pw2casino" (plane-wave coefficients, G-vectors, k-points and
-!> band energies) into psi_file (calculation = 'psi').
+!> band energies) into psi_file (calculation = 'psi'); pwfn_dipoles
+!> computes the interband dipole matrix from the same file
+!> (calculation = 'dipole').
 !>
 !> Files read here (layout as in the original BEE codes):
 !>   energy_file   E(k) of the transition / conduction band, one per line
@@ -37,7 +39,7 @@ module bee_qe
    public :: read_energies, read_weights, grid_setup, grid_index, &
              grid_distance, grid_image_distance, read_psi_bands,    &
              read_density, read_density_nonloc, reciprocal_vectors, &
-             pwfn_to_psi
+             pwfn_to_psi, pwfn_dipoles
 
 contains
 
@@ -233,9 +235,9 @@ contains
    !> exp(iG.r) = exp(2 pi i sum_j m_j i_j/n_j) depends on m_j mod n_j only,
    !> so the coefficients are folded onto an n1 x n2 x n3 box and summed by
    !> three one-dimensional discrete Fourier transforms: the values on the
-   !> grid are exact (no interpolation). Also writes pwfn_bands.dat (one
-   !> line per k-point, all band energies in eV: energy_format = 'table'
-   !> of the tddft run) and pwfn_kpoints.dat (kx ky kz in 1/bohr).
+   !> grid are exact (no interpolation). Also writes band_energies.dat
+   !> (one line per k-point, all band energies in eV: energy_format =
+   !> 'table' of the tddft run) and kpoints_pwfn.dat (kx ky kz in 1/bohr).
    subroutine pwfn_to_psi(pwfn, psi_out, n1, n2, n3, phase, ng_max, spin, &
                           nbnd_out, normalize)
       character(len=*), intent(in) :: pwfn, psi_out, phase
@@ -251,33 +253,12 @@ contains
                   nup, ndn, nsp, nb, ngu, sgn, kk, jb, ios
       character(len=12) :: c1, c2
       if (.not. ionode) return
-      u = open_old(pwfn)
-      call find_line(u, 'primitive lattice vectors')
-      do j = 1, 3
-         read(u, *) a(:,j)
-      end do
+      call pwfn_header(pwfn, u, a, gv, mill, ng, nkf)
       call grid_setup(n1, n2, n3, a(:,1), a(:,2), a(:,3), g)
       vol = g%volume
-      call find_line(u, 'number of g-vectors')
-      read(u, *) ng
-      if (ng <= 0) call bee_error('pwfn_to_psi', 'no G-vectors in '// &
-         trim(pwfn)//' (blip format is not supported; run pw2casino with'// &
-         ' plane waves)')
-      read(u, '(a)')
-      allocate(gv(3,ng), mill(3,ng), c(ng))
-      do ig = 1, ng
-         read(u, *) gv(:,ig)
-         do j = 1, 3
-            x(j) = dot_product(a(:,j), gv(:,ig))/(2.0_dp*pi)
-         end do
-         mill(:,ig) = nint(x)
-         if (maxval(abs(x - mill(:,ig))) > 1.0e-4_dp) call bee_error( &
-            'pwfn_to_psi', 'G-vectors are not reciprocal-lattice vectors')
-      end do
+      allocate(c(ng))
       ngu = ng
       if (ng_max > 0) ngu = min(ng, ng_max)
-      call find_line(u, 'number of k-points')
-      read(u, *) nkf
       write(stdout,'(a,i0,a,i0,a,i0,a,f14.6)') ' pwfn: ', nkf, ' k-points, ', &
          ng, ' G-vectors (', ngu, ' used), cell volume (bohr^3) =', vol
       write(stdout,'(a)') ' lattice vectors for &kernel (bohr):'
@@ -292,8 +273,8 @@ contains
       allocate(box(0:n1-1,0:n2-1,0:n3-1), psi(n3,n2,n1), t(0:n1-1,0:n2-1,n3), &
                ph(n3,n2,n1))
       uo = open_new(psi_out)
-      ub = open_new('pwfn_bands.dat')
-      uk = open_new('pwfn_kpoints.dat')
+      ub = open_new('band_energies.dat')
+      uk = open_new('kpoints_pwfn.dat')
       nmin = huge(1.0_dp); nmax = 0.0_dp
       do ik = 1, nkf
          call find_line(u, 'k-point #')
@@ -370,7 +351,7 @@ contains
       close(uk); close(ub); close(uo); close(u)
       write(c1,'(i0)') nkf; write(c2,'(i0)') nb
       write(stdout,'(a)') ' written '//trim(psi_out)//' ('//trim(c1)// &
-         ' k-points x '//trim(c2)//' bands), pwfn_bands.dat, pwfn_kpoints.dat'
+         ' k-points x '//trim(c2)//' bands), band_energies.dat, kpoints_pwfn.dat'
       write(stdout,'(a,2f12.6)') ' grid norm dV sum |psi|^2: min, max =', nmin, nmax
       if (normalize) write(stdout,'(a)') ' (states rescaled to norm 1)'
    contains
@@ -387,6 +368,156 @@ contains
       end subroutine dft_matrix
    end subroutine pwfn_to_psi
 
+   !> Open a pw2casino file and read its header: lattice vectors a (bohr,
+   !> columns), the G-vectors gv (1/bohr, factor 2 pi included) with their
+   !> Miller indices mill (G = sum_j mill(j) b_j) and the number of
+   !> k-points. Unit u is left just after the k-point count.
+   subroutine pwfn_header(pwfn, u, a, gv, mill, ng, nkf)
+      character(len=*),      intent(in)  :: pwfn
+      integer,               intent(out) :: u, ng, nkf
+      real(dp),              intent(out) :: a(3,3)
+      real(dp), allocatable, intent(out) :: gv(:,:)
+      integer,  allocatable, intent(out) :: mill(:,:)
+      real(dp) :: x(3)
+      integer  :: j, ig
+      u = open_old(pwfn)
+      call find_line(u, 'primitive lattice vectors')
+      do j = 1, 3
+         read(u, *) a(:,j)
+      end do
+      call find_line(u, 'number of g-vectors')
+      read(u, *) ng
+      if (ng <= 0) call bee_error('pwfn_header', 'no G-vectors in '// &
+         trim(pwfn)//' (blip format is not supported; run pw2casino with'// &
+         ' plane waves)')
+      read(u, '(a)')
+      allocate(gv(3,ng), mill(3,ng))
+      do ig = 1, ng
+         read(u, *) gv(:,ig)
+         do j = 1, 3
+            x(j) = dot_product(a(:,j), gv(:,ig))/(2.0_dp*pi)
+         end do
+         mill(:,ig) = nint(x)
+         if (maxval(abs(x - mill(:,ig))) > 1.0e-4_dp) call bee_error( &
+            'pwfn_header', 'G-vectors are not reciprocal-lattice vectors')
+      end do
+      call find_line(u, 'number of k-points')
+      read(u, *) nkf
+   end subroutine pwfn_header
+
+   !> calculation = 'dipole': interband matrix elements from QE.
+   !>
+   !> For every k-point and every pair of bands n, m = 1..nbnd_out (all
+   !> bands if 0) of spin channel 'spin':
+   !>   p_nm(k) = <n k| -i grad |m k> = sum_G conj(C_n(G)) C_m(G) (k + G)
+   !> (1/bohr, with sum_G |C|^2 = 1), and, according to kind:
+   !>   'position': r_nm = -i p_nm / (e_n - e_m)  (bohr; Hartree energies),
+   !>               0 for n = m and for |e_n - e_m| < tol (eV)
+   !>   'momentum': p_nm                          (1/bohr)
+   !>   'nabla'   : <n|grad|m> = i p_nm           (1/bohr)
+   !>   'legacy'  : sum_G conj(C_n) C_m G / (e_m - e_n)^2, n /= m
+   !>               (the formula of the original BEE_dipoles.f90)
+   !> The position form uses [H, r] = -i p (atomic units), i.e. it neglects
+   !> the commutator of r with a non-local pseudopotential.
+   !> Output d_out, read by tddft with dipole_format = 'blocks': for
+   !> k = 1..nk, n = 1..nb, m = 1..nb three lines "(re,im)" for x, y, z.
+   !> Also written: band_energies.dat (eV), kpoints_pwfn.dat (1/bohr).
+   subroutine pwfn_dipoles(pwfn, d_out, kind, ng_max, spin, nbnd_out, tol)
+      character(len=*), intent(in) :: pwfn, d_out, kind
+      integer,          intent(in) :: ng_max, spin, nbnd_out
+      real(dp),         intent(in) :: tol
+      real(dp),    allocatable :: gv(:,:), e(:), es(:), gk(:)
+      integer,     allocatable :: mill(:,:)
+      complex(dp), allocatable :: c(:), cb(:,:), p(:,:,:), d(:,:,:)
+      real(dp) :: a(3,3), kv(3), de, pmax
+      integer  :: u, uo, ub, uk, ng, ngu, nkf, ik, kk, nup, ndn, nsp, nb, &
+                  is, ib, jb, j, ig, n, m, ios
+      character(len=12) :: c1, c2
+      if (.not. ionode) return
+      call pwfn_header(pwfn, u, a, gv, mill, ng, nkf)
+      ngu = ng
+      if (ng_max > 0) ngu = min(ng, ng_max)
+      write(stdout,'(a,i0,a,i0,a,i0,a)') ' pwfn: ', nkf, ' k-points, ', &
+         ng, ' G-vectors (', ngu, ' used)'
+      write(stdout,'(a)') ' dipole matrix: '//trim(kind)
+      allocate(c(ng), gk(ngu))
+      uo = open_new(d_out)
+      ub = open_new('band_energies.dat')
+      uk = open_new('kpoints_pwfn.dat')
+      pmax = 0.0_dp
+      do ik = 1, nkf
+         call find_line(u, 'k-point #')
+         read(u, *) kk, nup, ndn, kv
+         nsp = 1
+         if (ndn > 0) nsp = 2
+         if (spin > nsp) call bee_error('pwfn_dipoles', 'psi_spin = 2 but '// &
+                                        'the run is not spin polarised')
+         nb = nup
+         if (nbnd_out > 0) nb = nbnd_out
+         if (nb > nup) call bee_error('pwfn_dipoles', 'nbnd_file is larger '// &
+                                      'than the number of bands in '//trim(pwfn))
+         if (allocated(cb)) deallocate(cb, e, es, p, d)
+         allocate(cb(ngu,nb), e(nup), es(nup), p(nb,nb,3), d(nb,nb,3))
+         write(uk,'(3es24.15)') kv
+         do is = 1, nsp
+            do ib = 1, nup
+               call find_line(u, 'band, spin, eigenvalue')
+               read(u, *) jb, j, e(ib)
+               call find_line(u, 'eigenvectors coefficients')
+               do ig = 1, ng
+                  read(u, *, iostat=ios) c(ig)
+                  if (ios /= 0) call bee_error('pwfn_dipoles', 'bad coefficient'// &
+                                               ' line in '//trim(pwfn))
+               end do
+               if (is /= spin) cycle
+               es(ib) = e(ib)
+               if (ib <= nb) cb(:,ib) = c(1:ngu)
+            end do
+         end do
+         write(ub,'(10000f16.8)') hartree_ev*es
+         do j = 1, 3
+            gk = gv(j,1:ngu)
+            if (kind /= 'legacy') gk = gk + kv(j)
+            do m = 1, nb
+               c(1:ngu) = gk*cb(:,m)
+               do n = 1, nb
+                  p(n,m,j) = dot_product(cb(:,n), c(1:ngu))   ! conjg(cb) . c
+               end do
+            end do
+         end do
+         d = zero
+         do m = 1, nb
+            do n = 1, nb
+               de = es(n) - es(m)
+               select case (kind)
+               case ('position')
+                  if (n /= m .and. abs(de)*hartree_ev > tol) d(n,m,:) = -zi*p(n,m,:)/de
+               case ('momentum')
+                  d(n,m,:) = p(n,m,:)
+               case ('nabla')
+                  d(n,m,:) = zi*p(n,m,:)
+               case ('legacy')
+                  if (n /= m .and. abs(de)*hartree_ev > tol) d(n,m,:) = p(n,m,:)/de**2
+               end select
+            end do
+         end do
+         pmax = max(pmax, maxval(abs(d)))
+         do n = 1, nb
+            do m = 1, nb
+               do j = 1, 3
+                  write(uo,'("(",es24.15e3,",",es24.15e3,")")') &
+                     real(d(n,m,j)), aimag(d(n,m,j))
+               end do
+            end do
+         end do
+      end do
+      close(uk); close(ub); close(uo); close(u)
+      write(c1,'(i0)') nkf; write(c2,'(i0)') nb
+      write(stdout,'(a)') ' written '//trim(d_out)//' ('//trim(c1)// &
+         ' k-points x '//trim(c2)//'^2 band pairs), band_energies.dat, kpoints_pwfn.dat'
+      write(stdout,'(a,es12.4)') ' largest |D| = ', pmax
+   end subroutine pwfn_dipoles
+
    !> Advance unit u to just after the next line containing key
    !> (case-insensitive).
    subroutine find_line(u, key)
@@ -396,7 +527,7 @@ contains
       integer :: ios
       do
          read(u, '(a)', iostat=ios) line
-         if (ios /= 0) call bee_error('pwfn_to_psi', 'line "'//key// &
+         if (ios /= 0) call bee_error('pwfn', 'line "'//key// &
                                       '" not found')
          if (index(to_lower(line), key) > 0) return
       end do

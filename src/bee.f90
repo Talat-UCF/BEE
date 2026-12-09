@@ -3,14 +3,15 @@
 !> Usage:  bee.x [input_file]          (default input file: bee.in)
 !>         mpirun -np N bee.x bee.in
 !>
-!> Static properties : calculation = 'psi', 'density', 'kernel', 'exciton',
-!>                     'trion'
-!> Dynamics          : calculation = 'dmft', 'fxc', 'tddft'
+!> From QE           : calculation = 'psi', 'dipole'
+!> Static properties : calculation = 'density', 'kernel', 'exciton', 'trion'
+!> Dynamics          : calculation = 'dmft', 'fxc', 'tddft', 'qed_tddft'
 program bee
    use bee_kinds
    use bee_variables, only: calculation, pwfn_file, psi_file, n1, n2, n3, &
                             psi_phase, n_g_max, psi_spin, nbnd_file,     &
-                            psi_normalize
+                            psi_normalize, dipole_file, dipole_kind,     &
+                            dipole_tol
    use bee_parallel
    use bee_input,     only: read_input
    use bee_kernels,   only: run_kernels
@@ -19,7 +20,7 @@ program bee
    use bee_fxc,       only: run_fxc
    use bee_density,   only: run_density
    use bee_tddft,     only: run_tddft
-   use bee_qe,        only: pwfn_to_psi
+   use bee_qe,        only: pwfn_to_psi, pwfn_dipoles
    implicit none
    character(len=256) :: fname
    integer(i8) :: c0, c1, rate
@@ -47,10 +48,14 @@ program bee
    case ('dmft');    call run_dmft()
    case ('fxc');     call run_fxc()
    case ('density'); call run_density()
-   case ('tddft');   call run_tddft()
+   case ('tddft');   call run_tddft(.false.)
+   case ('qed_tddft'); call run_tddft(.true.)
    case ('psi')
       call pwfn_to_psi(pwfn_file, psi_file, n1, n2, n3, psi_phase, n_g_max, &
                        psi_spin, nbnd_file, psi_normalize)
+   case ('dipole')
+      call pwfn_dipoles(pwfn_file, dipole_file, dipole_kind, n_g_max, psi_spin, &
+                        nbnd_file, dipole_tol)
    end select
 
    call system_clock(c1)

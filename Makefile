@@ -91,7 +91,8 @@ $(OBJDIR)/bee_casida.o:    $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_qe.o
 $(OBJDIR)/bee_dmft.o:      $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_io.o
 $(OBJDIR)/bee_fxc.o:       $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_io.o
 $(OBJDIR)/bee_fft.o:       $(OBJDIR)/bee_kinds.o
-$(OBJDIR)/bee_tddft.o:     $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_io.o $(OBJDIR)/bee_fft.o
+$(OBJDIR)/bee_tddft.o:     $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_io.o $(OBJDIR)/bee_fft.o \
+                           $(OBJDIR)/bee_qe.o
 $(OBJDIR)/bee.o:           $(OBJDIR)/bee_input.o $(OBJDIR)/bee_kernels.o \
                            $(OBJDIR)/bee_casida.o $(OBJDIR)/bee_dmft.o $(OBJDIR)/bee_fxc.o \
                            $(OBJDIR)/bee_density.o $(OBJDIR)/bee_tddft.o

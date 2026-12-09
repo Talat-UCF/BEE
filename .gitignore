@@ -89,6 +89,8 @@ examples/*/tddft_*.dat
 examples/density/*.dat
 examples/kernel/*.dat
 examples/psi/*.dat
+examples/dipole/*.dat
+examples/qed_tddft/*.dat
 # ---- LaTeX
 docs/*.aux
 docs/*.log

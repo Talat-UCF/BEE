@@ -1,8 +1,8 @@
 !> calculation = 'exciton' or 'trion'  (static properties)
 !>
 !> Builds and diagonalises the effective two-particle Hamiltonian on the
-!> k-point mesh (Tamm-Dancoff form of the Casida equation, Eqs. 2 and 4
-!> of the notes):
+!> k-point mesh (Tamm-Dancoff form of the Casida equation, see
+!> docs/bee_subroutines.tex):
 !>   H(k,q) = E(k) delta_kq + K(k,q) w(q)
 !>   E(k)   = eps_c(k) - eps_v(k)          exciton (eps_v from energy_v_file,
 !>                                          0 if it is not given)

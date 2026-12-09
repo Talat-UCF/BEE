@@ -61,8 +61,9 @@ are looked up relative to the directory where `bee.x` runs.
 
 What is parallel (MPI): the grid sums of `density` and `kernel`, the
 Matsubara and real frequency loops of `dmft` and `fxc`, and the k-points of
-`tddft`. The `exciton` and `trion` steps diagonalise an nk x nk matrix and
-run in serial (even under `mpirun`, only rank 0 writes).
+`tddft` and `qed_tddft`. The `exciton` and `trion` steps diagonalise an
+nk x nk matrix, and `psi` and `dipole` read the QE file; these run in serial
+(even under `mpirun`, only rank 0 works and writes).
 
 Example SLURM script:
 

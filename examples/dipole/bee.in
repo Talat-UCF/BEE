@@ -1,0 +1,17 @@
+! BEE input: interband dipole matrix from Quantum ESPRESSO, for tddft and
+! qed_tddft. Reads the same pwfn.data file as the psi run
+! (mpirun pw.x -pw2casino < scf.in > scf.out).
+&control
+  calculation = 'dipole'
+/
+&kernel
+  pwfn_file   = 'MoS2.pwfn.data'
+  dipole_file = 'dipole_matrix.dat'
+  dipole_kind = 'position'        ! r_nm = -i p_nm/(e_n - e_m), bohr;
+                                  ! 'momentum', 'nabla', or 'legacy'
+                                  ! (formula of the original code)
+  nbnd_file  = 0                  ! bands 1..nbnd_file per k-point (0 = all)
+  n_g_max    = 0                  ! 0 = all G-vectors of the file
+  dipole_tol = 1.0e-3             ! eV: no position dipole between bands
+                                  ! closer than this (degenerate pairs)
+/

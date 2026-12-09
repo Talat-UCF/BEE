@@ -28,7 +28,8 @@ The keyword \code{calculation} chooses the task:
 \toprule
 \code{calculation} & type & module \\
 \midrule
-\code{psi}     & static   & \code{bee\_qe} \\
+\code{psi}     & QE data  & \code{bee\_qe} \\
+\code{dipole}  & QE data  & \code{bee\_qe} \\
 \code{density} & static   & \code{bee\_density} \\
 \code{kernel}  & static   & \code{bee\_kernels} (+ \code{bee\_xc}, \code{bee\_density}) \\
 \code{exciton} & static   & \code{bee\_casida} \\
@@ -36,15 +37,46 @@ The keyword \code{calculation} chooses the task:
 \code{dmft}    & dynamics & \code{bee\_dmft} \\
 \code{fxc}     & dynamics & \code{bee\_fxc} \\
 \code{tddft}   & dynamics & \code{bee\_tddft} (+ \code{bee\_fft}) \\
+\code{qed\_tddft} & dynamics & \code{bee\_tddft} (+ \code{bee\_fft}) \\
 \bottomrule
 \end{tabular}
 \end{center}
 Hartree atomic units are used in \code{density}, \code{kernel},
 \code{exciton} and \code{trion}; energies are printed in eV with
 $1\,\mathrm{Ha}=2\times13.605698$\,eV, the value of the original codes.
-\code{dmft}, \code{fxc} and \code{tddft} work in eV (times in
-$\hbar/\mathrm{eV}=0.6582$\,fs inside \code{tddft}).
+\code{dmft}, \code{fxc}, \code{tddft} and \code{qed\_tddft} work in eV
+(times in $\hbar/\mathrm{eV}=0.6582$\,fs inside \code{tddft}).
 The references are listed at the end.
+
+\subsection*{Workflow}
+Every step is one run of \code{bee.x}; it reads files written by the
+steps before it.
+\begin{enumerate}
+\item Quantum ESPRESSO: \code{pw.x -pw2casino < scf.in > scf.out} with a
+k-point mesh writes \code{prefix.pwfn.data}; the k-points and weights of
+\code{scf.out} go into \code{weight\_file}. For DMFT, \code{projwfc.x}
+gives the projected DOS.
+\item \code{psi}: wavefunctions on the grid (\code{psi\_file}), band
+energies (\code{band\_energies.dat}) and k-points.
+\item \code{dipole}: dipole matrix (\code{dipole\_matrix.dat}), needed only
+by \code{tddft} and \code{qed\_tddft}.
+\item \code{density}: $n$, $|\nabla n|$, $\nabla^2n$ and $n_{\rm nl}$,
+needed only by the xc kernels with \code{density\_source='file'}
+(\code{kernel} can compute them from \code{psi\_file} itself; \code{LR} and
+$W$ need no density).
+\item \code{kernel}: kernel matrices $F$ (needed by \code{exciton} and
+\code{trion}), $W$ (\code{trion}) and the tensor $G$ (\code{tddft} with an
+xc term).
+\item \code{exciton}, \code{trion}: Casida equation.
+\item \code{dmft}: self-energy on the Matsubara axis. Its analytic
+continuation to real frequencies is done outside BEE.
+\item \code{fxc}: $f_{xc}(\omega)$ from the real-frequency self-energy, so
+after \code{dmft}.
+\item \code{tddft}: real-time propagation with the band energies and the
+dipole matrix; with \code{fxc\_mode}$\neq$\code{'none'} also with $G$
+(step 5) and $f_{xc}$ (step 8).
+\item \code{qed\_tddft}: step 9 coupled to photon modes.
+\end{enumerate}
 
 %======================================================================
 \section{Plane-wave basis and the Quantum ESPRESSO interface}
@@ -73,9 +105,9 @@ G)$. \code{calculation='psi'} turns this file into the grid file
 come from the QE output (they sum to 2 for a spin-unpolarised run). The
 density, its gradient and Laplacian and the two-point density are
 computed by BEE itself (\code{calculation = 'density'},
-section~\ref{sec:density}). The dipole matrix elements used by
-\code{tddft} (\code{dipole\_file}) are computed from the same
-wavefunctions, in atomic units.
+section~\ref{sec:density}). The dipole matrix used by \code{tddft} and
+\code{qed\_tddft} is computed from the same coefficients by
+\code{calculation='dipole'} (\code{pwfn\_dipoles} below), in atomic units.
 
 \subsection*{Module \code{bee\_qe}}
 \begin{description}
@@ -127,9 +159,40 @@ G-vectors of the file (sorted by $|\mathbf G|$; the original script used
 2000), which smooths the states. The grid norm $\Delta V\sum_\br|\psi|^2$
 is printed, and with \code{psi\_normalize} set to 1. \code{psi\_spin}
 selects the channel of a spin-polarised run. Also written:
-\code{pwfn\_bands.dat} (all band energies in eV, one line per k-point,
-usable with \code{energy\_format='table'}), \code{pwfn\_kpoints.dat}
-($\bk$ in bohr$^{-1}$); the lattice vectors are printed in input form.
+\code{band\_energies.dat} (all band energies in eV, one line per k-point,
+the default \code{band\_energy\_file} of \code{tddft}),
+\code{kpoints\_pwfn.dat} ($\bk$ in bohr$^{-1}$); the lattice vectors are
+printed in input form.
+\item[\code{pwfn\_dipoles}] \code{calculation='dipole'}. From the same file,
+for every k-point and every pair of bands $n,m\le$\code{nbnd\_file},
+the momentum matrix element
+\begin{equation}
+\mathbf p_{nm}(\bk)=\langle n\bk|-i\nabla|m\bk\rangle=\sum_{\mathbf G}
+C^*_{n\bk}(\mathbf G)\,C_{m\bk}(\mathbf G)\,(\bk+\mathbf G)
+\qquad(\text{bohr}^{-1}),
+\end{equation}
+exact for the plane-wave states. \code{dipole\_kind='position'} (default)
+writes the interband position (dipole) matrix
+\begin{equation}
+\mathbf r_{nm}(\bk)=\frac{-i\,\mathbf p_{nm}(\bk)}{\epsilon_{n\bk}-
+\epsilon_{m\bk}}\quad(n\neq m,\ \text{bohr}),
+\end{equation}
+which follows from $[H,\br]=-i\mathbf p$ (atomic units; the commutator of
+$\br$ with a non-local pseudopotential is neglected). It is Hermitian,
+and it is set to 0 on the diagonal and for pairs closer in energy than
+\code{dipole\_tol} (eV), where it is not defined. \code{'momentum'} writes
+$\mathbf p_{nm}$ and \code{'nabla'} $\langle n|\nabla|m\rangle=i\mathbf
+p_{nm}$, for the velocity gauge. \code{'legacy'} writes
+$\sum_{\mathbf G}C^*_nC_m\mathbf G/(\epsilon_m-\epsilon_n)^2$ ($n\neq m$,
+Hartree), the expression of the original program. The file
+\code{dipole\_file} (default \code{dipole\_matrix.dat}) holds, for
+$\bk=1..n_k$, $n=1..n_b$, $m=1..n_b$, three lines \code{(re,im)} for $x$,
+$y$, $z$ (\code{dipole\_format='blocks'} of \code{tddft}).
+\code{band\_energies.dat} and \code{kpoints\_pwfn.dat} are written as by
+\code{pwfn\_to\_psi}.
+\item[\code{pwfn\_header}] Reads the lattice vectors, the G-vectors and
+their Miller indices $m_j=\mathbf a_j\cdot\mathbf G/2\pi$ (checked to be
+integers) and the number of k-points.
 \item[\code{find\_line}] Moves to the next line containing a keyword.
 \end{description}
 The pair amplitudes and matrix elements of Ref.~[1] (Eqs.~(70) and (71))
@@ -154,8 +217,8 @@ all ranks. Without \code{-DBEE\_MPI} these routines do nothing.
 \item[\code{bee\_variables}] Every input parameter with its default value.
 \item[\code{bee\_input}] \code{read\_input} reads the namelists
 \code{\&control}, \code{\&system}, \code{\&kernel}, \code{\&casida},
-\code{\&dmft}, \code{\&fxc}, \code{\&tddft} (a missing group keeps its
-defaults), fills derived defaults, checks consistency (\code{keyword}
+\code{\&dmft}, \code{\&fxc}, \code{\&tddft}, \code{\&qed} (a missing
+group keeps its defaults), fills derived defaults, checks consistency (\code{keyword}
 validates every text option) and echoes the input.
 \item[\code{bee\_io}] \code{open\_old}/\code{open\_new},
 \code{read\_kmatrix}/\code{write\_kmatrix} for $n_k\times n_k$ complex
@@ -217,7 +280,7 @@ B(\br,\bk)=\begin{cases}
 \code{pair\_type='exciton'} \text{ (vertical pairs; files \code{F\_kq\_*})},
 \end{cases}
 \end{equation}
-and the kernel matrix (Eq.~(1) of the code notes with $m=a=c$, $l=b=v$)
+and the kernel matrix
 \begin{equation}
 F(\bk,\bq)=\int d^3r\,d^3r'\;B^*(\br,\bk)\,f_{xc}(\br,\br')\,B(\br',\bq).
 \end{equation}
@@ -280,8 +343,7 @@ The Slater kernel always uses the home cell (where $n_{\rm nl}$ is known).
 \paragraph{\code{pair\_overlap}.} $\sum_\br B^*(\br,\bk)B(\br,\bq)$.
 
 \paragraph{\code{ee\_kernel} (trions).} Repulsion with a second electron
-in $(i_c,\bk_{\rm ref})$, Eq.~(3) of the code notes with
-$k_2=k_4=k_{\rm ref}$:
+in $(i_c,\bk_{\rm ref})$:
 \begin{equation}
 V(\br)=\Delta V\sum_{\br'\neq\br}\frac{n_{\rm ref}(\br')}{|\br-\br'|}
 +\frac{c_{\rm self}}{\Delta V}n_{\rm ref}(\br),\qquad
@@ -290,7 +352,8 @@ W(\bk,\bq)=\Delta V\sum_\br\psi^*_{i_c\bk}V\psi_{i_c\bq},
 $n_{\rm ref}=|\psi_{i_c\bk_{\rm ref}}|^2$; home cell only (the potential of
 a periodic extra charge is not defined).
 
-\paragraph{\code{g\_tensor} (TDDFT).} Eq.~(6) of the code notes,
+\paragraph{\code{g\_tensor} (TDDFT).} The tensor of the TDDFT many-body
+term (section~\ref{sec:tddft}),
 \begin{equation}
 G^{lm,ab}_{\bk\bp}=\Delta V\sum_\br\psi^*_{l\bk}(\br)\psi_{m\bk}(\br)
 \psi_{a\bp}(\br)\psi^*_{b\bp}(\br),
@@ -359,7 +422,8 @@ reproduce results of the original codes.
 
 \subsection{Exciton and trion: module \code{bee\_casida}}
 \paragraph{\code{run\_casida}.} Tamm--Dancoff form of the Casida equation
-(Eqs.~(2) and (4) of the code notes) on the k-mesh:
+on the k-mesh: for an electron-hole pair (exciton) or an electron bound to
+an exciton (trion) with amplitude $A_\lambda(\bk)$,
 \begin{equation}
 \sum_\bq\big[E(\bk)\delta_{\bk\bq}+K_{\bk\bq}w_\bq\big]A_\lambda(\bq)
 =\Omega_\lambda A_\lambda(\bk),
@@ -406,8 +470,8 @@ P(\omega)=s_{\rm em}4\pi\left|\frac{\omega^4A(\omega)}
 {e^{(\omega-\Omega_1)/T}-1}\right|\ (\omega>\Omega_1),
 \end{equation}
 $L=\frac{\delta/\pi}{x^2+\delta^2}$ (\code{lineshape='lorentzian'},
-$\delta=$\code{broadening}; $=-\frac1\pi\mathrm{Im}\frac1{x+i\delta}$ as in
-the code notes) or $1/(x^2+\gamma_2)$ (\code{'legacy'}).
+$\delta=$\code{broadening}; $=-\frac1\pi\mathrm{Im}\frac1{x+i\delta}$)
+or $1/(x^2+\gamma_2)$ (\code{'legacy'}).
 Oscillator strengths $d_\lambda$ (\code{oscillator}):
 \code{'weighted'} $\sum_\bk w_\bk|X_\lambda(\bk)|^2$ (BEE default);
 \code{'coherent'} $|\sum_\bk\sqrt{w_\bk}X_\lambda(\bk)|^2/\sum_\bk w_\bk$,
@@ -416,6 +480,7 @@ k-independent dipole; \code{'none'} $1$ (density of excitations);
 \code{'legacy'} row $\lambda$ of the eigenvector matrix (original).
 
 %======================================================================
+
 \section{Dynamics}
 \subsection{DMFT with IPT: module \code{bee\_dmft}}
 Orbital-spin index $l=(\sigma-1)n_{\rm orb}+m$. Matsubara frequencies
@@ -485,7 +550,31 @@ number of orbitals is allowed. Eq.~(7) of the paper is written
 $f=\chi^{-1}-\chi_0^{-1}$ because $\chi$ is defined there with the
 opposite sign.
 
-\subsection{Real-time TDDFT: module \code{bee\_tddft}}
+\subsection{Real-time TDDFT: module \code{bee\_tddft}}\label{sec:tddft}
+\paragraph{Density-matrix form of TDDFT.} The time-dependent Kohn--Sham
+equation $i\partial_t\Psi_{v\bk}=\hat H(t)\Psi_{v\bk}$ with
+$\hat H(t)=\hat H_0+\delta V_{\rm Hxc}[n](\br,t)+\hat V_{\rm field}(t)$ is
+solved in the basis of the static Kohn--Sham states,
+$\Psi_{v\bk}(\br,t)=\sum_lc^l_\bk(t)\psi_{l\bk}(\br)$. The field conserves
+the crystal momentum, so the density matrix
+$\rho^{lm}_\bk(t)=c^l_\bk(t)c^{m*}_\bk(t)$ is diagonal in $\bk$ and obeys
+the Liouville equation $i\partial_t\rho_\bk=[H_\bk(t),\rho_\bk]$ with
+$H^{lm}_\bk(t)=\langle l\bk|\hat H(t)|m\bk\rangle$. Its diagonal elements
+are band occupations, the off-diagonal ones interband coherences. With
+$\delta n(\br,t)=\sum_\bp w_\bp\sum_{ab}[\rho^{ab}_\bp(t)-\rho^{ab}_\bp(0)]
+\psi_{a\bp}(\br)\psi^*_{b\bp}(\br)$ and the linear expansion
+$\delta V_{\rm Hxc}(\br,t)=\int d\br'dt'\,f_{\rm Hxc}(\br,\br',t-t')\,
+\delta n(\br',t')$, the interaction gives
+\begin{equation}
+B^{lm}_\bk(t)=\sum_{\bp,ab}w_\bp\int_0^tdt'\int d\br\,d\br'\,
+\psi^*_{l\bk}(\br)\psi_{m\bk}(\br)\,f_{\rm Hxc}(\br,\br',t-t')\,
+\psi_{a\bp}(\br')\psi^*_{b\bp}(\br')\,[\rho^{ab}_\bp(t')-\rho^{ab}_\bp(0)].
+\end{equation}
+For a local kernel $f_{\rm Hxc}=f_{xc}(t-t')\,\delta(\br-\br')$, e.g.\ the
+DMFT kernel of \code{fxc}, the spatial integral is the tensor
+$G^{lm,ab}_{\bk\bp}$ of \code{g\_tensor}, which gives the many-body term
+below.
+
 \paragraph{Equation of motion.} For the band window
 $l,m\in[$\code{band\_min},\code{band\_max}$]$ and each k-point,
 \begin{align}
@@ -503,8 +592,9 @@ $c=$\code{coupling}. The field term depends on \code{gauge}:
 $F=E(t)$, $M=\hat{\mathbf e}\cdot\mathbf D_\bk$ with the Hermitian dipole
 (interband Berry connection) $\mathbf D$
 (\code{dipole\_kind='position'}).
-\item \code{'velocity'} (the $\mathbf A\cdot\mathbf p/m$ term of Eq.~(7)
-of the code notes): $F=A(t)$,
+\item \code{'velocity'} (the $\mathbf A\cdot\mathbf p/m$ term of minimal
+coupling, $(\mathbf p+e\mathbf A)^2/2m$ for the electron charge $-e$):
+$F=A(t)$,
 $M=-i\frac{\hbar^2}{m}\hat{\mathbf e}\cdot\mathbf D_\bk$ with
 $\mathbf D=\langle l|\nabla|m\rangle$ anti-Hermitian
 (\code{'nabla'}), or $\mathbf D=i\mathbf p/\hbar$ from a momentum file
@@ -512,7 +602,7 @@ $\mathbf D=\langle l|\nabla|m\rangle$ anti-Hermitian
 drops out of the commutator.
 \item \code{'legacy'}: $F=A(t)$, $M=i\hat{\mathbf e}\cdot\mathbf D$ with
 $D^{cv}=(D^{vc})^*$ and the file values unchanged, as in
-\code{BEE\_TDDFT\_model.f90}; $M$ is then anti-Hermitian and
+the original BEE TDDFT program; $M$ is then anti-Hermitian and
 $\mathrm{Tr}\rho$ is not conserved.
 \end{itemize}
 \paragraph{Units.} Energies in eV, input times in fs (internally
@@ -524,12 +614,19 @@ p/\hbar$ in bohr$^{-1}$) and is converted to \AA\ or \AA$^{-1}$
 $(\hbar^2/m)AD$ ($\hbar^2/m=7.619964$\,eV\,\AA$^2$) are in eV;
 \code{dipole\_unit='angstrom'} skips the conversion.
 In the first two cases $H$ is Hermitian, so $\rho$ stays Hermitian and
-$\mathrm{Tr}\,\rho_\bk$ is conserved (checked at run time). Written out in
-the $(v,c)$, $(c,c)$, $(v,v)$ blocks and the diagonal, the commutator
-gives Eqs.~(10)--(15) of the code notes. $\rho_\bk(0)=\mathrm{diag}(1$ for
-$l\le n_{\rm occ}$, $0$ otherwise$)$.
+$\mathrm{Tr}\,\rho_\bk$ is conserved (checked at run time).
+$\rho_\bk(0)=\mathrm{diag}(1$ for $l\le n_{\rm occ}$, $0$ otherwise$)$.
+For one valence and one conduction band with $H'=cFM+B$ (off-diagonal)
+the equation reduces to the optical Bloch equations
+\begin{equation}
+i\partial_t\rho^{vc}_\bk=(\epsilon_{v\bk}-\epsilon_{c\bk}-i/T_2)\rho^{vc}_\bk
++H'^{vc}_\bk(\rho^{cc}_\bk-\rho^{vv}_\bk),\qquad
+\partial_t\rho^{cc}_\bk=-\partial_t\rho^{vv}_\bk=
+2\,\mathrm{Im}\big(H'^{cv}_\bk\rho^{vc}_\bk\big);
+\end{equation}
+BEE propagates the full matrix for any number of bands.
 
-\paragraph{Many-body term (Eqs.~(8)--(9)).}
+\paragraph{Many-body term.}
 \begin{equation}
 B^{lm}_\bk(t)=\sum_{\bp,ab}G^{lm,ab}_{\bk\bp}U^{ab}_\bp(t)w_\bp,\qquad
 U_\bp(t)=\int_0^tdt'\,f_{xc}(t-t')\,[\rho_\bp(t')-\rho_\bp(0)].
@@ -564,7 +661,7 @@ $E$/$A$ at the half steps, or Heun's predictor-corrector
 MPI ranks; with $B\neq0$ the deviations $\delta\rho$ of all k-points are
 summed over ranks at every stage.
 
-\paragraph{Observables (Eqs.~(16)--(19)).} Per time step:
+\paragraph{Observables.} Per time step:
 $n_c=\sum_\bk w_\bk\sum_{l>n_{\rm occ}}\rho^{ll}_\bk$, $n_v$ likewise;
 \begin{equation}
 \mathbf J_{\rm intra}=\sum_\bk w_\bk\sum_l\mathbf v_{l\bk}
@@ -576,11 +673,11 @@ D^{ll})$). Interband (\code{current='trace'}):
 $\mathbf P=\sum_\bk w_\bk\sum_{l\neq m}\rho^{ml}_\bk\mathbf D^{lm}_\bk$
 and $\mathbf J_{\rm inter}=d\mathbf P/dt$ (length gauge), or
 $\mathbf J_{\rm inter}=\sum_\bk w_\bk\sum_{l\neq m}\rho^{ml}_\bk
-(-i\mathbf D^{lm}_\bk)$ (velocity gauge). \code{current='eq19'} uses
-Eq.~(19) literally, $\mathbf P=\sum_\bk w_\bk\sum_{l\neq m}
+(-i\mathbf D^{lm}_\bk)$ (velocity gauge). \code{current='real\_part'}
+uses $\mathbf P=\sum_\bk w_\bk\sum_{l\neq m}
 2\,\mathrm{Re}(\mathbf D^{lm}_\bk\rho^{lm}_\bk)$, and
-$\mathbf J=d\mathbf P/dt$ (central differences). Spectrum (Eq.~(16)):
-$I(\omega)=|\hat{\mathbf e}\cdot\mathbf J(\omega)|^2$ and also
+$\mathbf J=d\mathbf P/dt$ (central differences). The emitted intensity is
+$I(\omega)=|\hat{\mathbf e}\cdot\mathbf J(\omega)|^2$, and also
 $|\mathbf J(\omega)|^2$, $\mathbf J=\mathbf J_{\rm intra}+\mathbf
 J_{\rm inter}$, via \code{bee\_fft}.
 
@@ -596,6 +693,83 @@ the window from \code{dipole\_file}; real or \code{(re,im)} values; the
 lower triangle from the symmetry of \code{dipole\_kind}),
 \code{set\_velocities}, \code{setup\_interaction} ($G$, $f_{xc}$, memory
 kernel).
+
+\subsection{QED-TDDFT: \code{calculation='qed\_tddft'}}
+Following Ref.~[8], the \code{tddft} run in the length gauge is coupled to $N_m$ quantised
+photon modes $\alpha$ (cavity modes) with energies $\omega_\alpha$ and
+coupling vectors $\boldsymbol\lambda_\alpha=\lambda\hat{\mathbf e}$, along
+the pulse polarisation. In the dipole approximation the mode displacements
+$q_\alpha(t)$ (vacuum: $q_\alpha=\dot q_\alpha=0$ at $t=0$) obey
+\begin{equation}
+\ddot q_\alpha+\omega_\alpha^2q_\alpha=c_{\rm cl}\,\omega_\alpha\lambda\,
+P(t)-c_{\rm q}\sum_\beta\int_0^tdt'\,N_{\alpha\beta}(t-t')\,q_\beta(t'),
+\qquad P(t)=\sum_\bk w_\bk\,\mathrm{Tr}\big[(\rho_\bk(t)-\rho_\bk(0))\,
+\hat{\mathbf e}\cdot\mathbf D_\bk\big],
+\end{equation}
+with $c_{\rm cl}=$\code{photon\_classical} (the classical, Maxwell,
+source) and $c_{\rm q}=$\code{photon\_quantum}. The photons act on the
+electrons as the extra field
+\begin{equation}
+\mathcal E(t)=-\sum_\alpha\omega_\alpha\lambda\,q_\alpha(t),
+\end{equation}
+added to $E(t)$ in $H_\bk$ (with \code{photon\_feedback}); it enters the
+coherences exactly as the pulse does. The kernel $N$ is the response of the
+non-interacting electrons to the photon field: from the Kohn--Sham
+susceptibility $\chi_s$,
+$N_{\alpha\beta}(t)=\int d\br\,d\br'\,(\omega_\alpha\boldsymbol
+\lambda_\alpha\cdot\br)\,\chi_s(\br,\br',t)\,(\omega_\beta\boldsymbol
+\lambda_\beta\cdot\br')$, i.e.
+\begin{equation}
+N_{\alpha\beta}(\omega)=\sum_\bk w_\bk\sum_{v,c}\left[
+\frac{(\omega_\alpha\boldsymbol\lambda_\alpha\cdot\mathbf d_{vc})
+(\omega_\beta\boldsymbol\lambda_\beta\cdot\mathbf d_{cv})}
+{\omega-\Delta_{cv}+i\Gamma}-
+\frac{(\omega_\alpha\boldsymbol\lambda_\alpha\cdot\mathbf d_{cv})
+(\omega_\beta\boldsymbol\lambda_\beta\cdot\mathbf d_{vc})}
+{\omega+\Delta_{cv}+i\Gamma}\right],\qquad
+\Delta_{cv}=\epsilon_{c\bk}-\epsilon_{v\bk},
+\end{equation}
+for occupied $v\le n_{\rm occ}<c$ in the band window, $\Gamma=1/T_2$. In
+time, with the common polarisation,
+\begin{equation}
+N_{\alpha\beta}(t)=\omega_\alpha\omega_\beta\lambda^2K(t),\qquad
+K(t)=-2\,\theta(t)\,e^{-\Gamma t}\sum_\bk w_\bk\sum_{v,c}
+|\hat{\mathbf e}\cdot\mathbf D_{vc}(\bk)|^2\sin(\Delta_{cv}t).
+\end{equation}
+\code{photon\_memory='memory'} uses this convolution (trapezoid over the
+whole history, updated once per time step); \code{'adiabatic'} (default)
+replaces $K(t)$ by $\delta(t)\bar K$ with
+$\bar K=\int_0^\infty K\,dt=-2\sum_\bk w_\bk\sum_{v,c}
+|\hat{\mathbf e}\cdot\mathbf D_{vc}|^2\Delta_{cv}/(\Delta_{cv}^2+\Gamma^2)$,
+the $\omega=0$ limit of $N(\omega)$; \code{'none'} drops the term. A
+negative $\bar K$ lowers the mode frequencies; the matrix
+$\omega_\alpha^2\delta_{\alpha\beta}+c_{\rm q}\lambda^2\bar K\omega_\alpha
+\omega_\beta$ has a negative eigenvalue, and the modes grow
+exponentially, when $1+c_{\rm q}\lambda^2\bar KN_m<0$ (a warning is
+printed).
+
+\paragraph{Parameters and units.} Mode energies (\code{n\_modes} $=N_m$)
+are the centres of $N_m$ equal intervals of
+[\code{omega\_mode\_min}, \code{omega\_mode\_max}] (eV). With energies in
+eV, $D$ in \AA\ and fields in V/\AA, $\lambda$ (\code{photon\_lambda}) is
+in eV$^{1/2}$/\AA: for a mode volume $V$ (\AA$^3$),
+$\lambda=\sqrt{4\pi e^2/V}=\sqrt{4\pi\cdot14.3996/V}$. The photon energy
+is $E_{\rm ph}=\sum_\alpha\frac12(\dot q_\alpha^2+\omega_\alpha^2
+q_\alpha^2)$ (eV per cell) and the photon number
+$N_{\rm ph}=\sum_\alpha E_\alpha/\omega_\alpha$.
+
+\paragraph{Propagation.} $\rho_\bk$, $q_\alpha$ and $\dot q_\alpha$ are
+advanced together by the same Runge--Kutta 4 (or Heun) step, with $P$
+summed over all k-points (and MPI ranks) at every stage.
+
+\paragraph{Subroutines and output.} \code{setup\_photons} (mode
+energies), \code{start\_photons} ($K(t)$, $\bar K$ for each polarisation),
+\code{polarisation} ($P$), \code{qed\_rates} (right-hand sides),
+\code{step\_qed}, \code{photon\_observables}, \code{write\_photons}.
+Files: \code{qed\_field.dat}, \code{qed\_time.dat}, \code{qed\_spectrum.dat},
+\code{qed\_harmonics.dat} (as for \code{tddft}) and \code{qed\_photons.dat}:
+$t$ (fs), $\mathcal E(t)$ (V/\AA), $P$ (e\,\AA), $\sum_\alpha q_\alpha^2$,
+$E_{\rm ph}$ (eV), $N_{\rm ph}$.
 
 %======================================================================
 \section*{References}
@@ -621,6 +795,10 @@ demagnetization in Ni, Phys. Rev. Lett. \textbf{125}, 017202 (2020).
 \item D. Alam, N. Ud Din, M. Chini and V. Turkowski, Electron-electron
 interactions and high-order harmonics in solids, Phys. Rev. B
 \textbf{106}, 235124 (2022).
+\item V. Turkowski and T. S. Rahman, Quantum electrodynamics -
+time-dependent density-functional theory for optical response of novel
+excitonic materials, MRS Communications (2026),
+doi:10.1557/s43579-026-01055-1.
 \item M. E. Casida, in \emph{Recent Advances in Density Functional
 Methods}, Part I, ed. D. P. Chong (World Scientific, 1995), p.~155.
 \item M. Petersilka, U. J. Gossmann and E. K. U. Gross, Excitation

@@ -9,24 +9,26 @@
   weight_file = 'weights.dat'
 /
 &tddft
-  band_energy_file = 'energy_dft'   ! pw.x output blocks "k = ... bands (ev)"
-  energy_format    = 'qe'
+  band_energy_file = 'band_energies.dat' ! written by the psi/dipole runs
+  energy_format    = 'table'        ! one line per k ('qe': pw.x output)
   nbnd_total = 100                  ! bands per k in energy and dipole files
   band_min = 64, band_max = 65      ! window: valence 64, conduction 65
   n_occ    = 64
-  dipole_file   = 'd.dat'
-  dipole_format = 'legacy'          ! k, j1, j2: three lines Dx, Dy, Dz
+  dipole_file   = 'dipole_matrix.dat' ! written by calculation = 'dipole'
+  dipole_format = 'blocks'          ! k, j1, j2: three lines Dx, Dy, Dz
+  dipole_unit   = 'bohr'            ! atomic units (default)
   gauge       = 'length'            ! E(t).D as in PRB 106, 235124;
   dipole_kind = 'position'          ! 'velocity' + 'nabla': Eq. (7) form
                                     ! 'legacy': i A.D of the original code
   dipole_elements = 'offdiag'
   velocity_file = ' '               ! "ik band vx vy vz" for J_intra
-  scissor  = 0.56                   ! eV (experiment 2.02 - DFT 1.46)
+  scissor  = 0.56                   ! eV added to the conduction bands
+                                    ! (experiment 2.02 - DFT 1.46)
   t2       = 3.291                  ! fs (5 hbar/eV)
   t_max    = 131.64                 ! fs (200 hbar/eV)
   n_time   = 65536
   propagator = 'rk4'
-  e_max  = 0.1, omega0 = 0.39       ! field (V/A if D in A), photon (eV)
+  e_max  = 0.1, omega0 = 0.39       ! field (V/A), photon energy (eV)
   envelope = 'cos2', tau = 6.930, t_center = 65.82   ! fs
   pol_e1 = 0.0, 1.0, 0.0            ! E = E(t) [cos(phi) e1 + sin(phi) e2]
   pol_e2 = 0.0, 0.0, 1.0

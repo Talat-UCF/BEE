@@ -1,0 +1,38 @@
+ BEE input: QED-TDDFT, real-time TDDFT coupled to cavity photon modes
+! (parameters of the original QED_TDDFT.f90: 36 k-points, bands 36 and
+! 37, cos^2 pulse of 0.001 V/A at 0.39 eV, field along x, one mode).
+&control
+  calculation = 'qed_tddft'
+/
+&system
+  nk = 36
+  weight_file = 'weights.dat'
+/
+&tddft
+  band_energy_file = 'band_energies.dat', energy_format = 'table'
+  nbnd_total = 60
+  band_min = 36, band_max = 37, n_occ = 36
+  dipole_file = 'dipole_matrix.dat', dipole_format = 'blocks'
+  dipole_unit = 'bohr'
+  gauge = 'length', dipole_kind = 'position'   ! required by qed_tddft
+  scissor  = 0.0                    ! eV: experimental minus DFT gap
+  t2       = 3.291                  ! fs (5 hbar/eV)
+  t_max    = 131.64                 ! fs (200 hbar/eV)
+  n_time   = 16384
+  e_max  = 0.001, omega0 = 0.39     ! field (V/A), photon energy (eV)
+  envelope = 'cos2', tau = 13.164, t_center = 65.82   ! fs
+  pol_e1 = 0.0, 0.0, 1.0            ! E = E(t) [cos(phi) e1 + sin(phi) e2]
+  pol_e2 = 1.0, 0.0, 0.0
+  phi_min = 90.0, phi_max = 90.0, n_phi = 1
+  fxc_mode = 'none'
+  output_every = 4
+/
+&qed
+  n_modes = 1
+  omega_mode_min = 0.3, omega_mode_max = 1.5  ! eV; mode at 0.9 eV
+  photon_lambda  = 0.1              ! eV^(1/2)/A = sqrt(4 pi 14.3996/V), V in A^3
+  photon_classical = 1.0            ! factor on w lambda P(t)
+  photon_quantum   = 1.0            ! factor on the N (photon memory) term
+  photon_memory  = 'adiabatic'      ! 'memory': full time convolution; 'none'
+  photon_feedback = .true.          ! photon field acts on the electrons
+/

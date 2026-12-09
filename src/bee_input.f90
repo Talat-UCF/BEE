@@ -18,7 +18,7 @@ module bee_input
                       iv, ic, a1, a2, a3, n_min, alpha_lr, minimum_image,  &
                       image_shells, density_source, n_occ, write_nonloc,   &
                       g_bands, pwfn_file, psi_phase, n_g_max, psi_spin,    &
-                      psi_normalize
+                      psi_normalize, dipole_file, dipole_kind, dipole_tol
    namelist /casida/  kernel_file, corr_file, w_file, kernel_scale,       &
                       epsilon, x_corr, epsilon_ee, ee_spin_factor,         &
                       exciton_energy, weighting, herm_tol, write_vectors,  &
@@ -43,6 +43,9 @@ module bee_input
                       pol_e1, pol_e2, phi_min, phi_max, n_phi, fxc_mode,   &
                       g_file, fxc_file, fxc_static, fxc_shift, n_memory,   &
                       current, fft_window, n_harmonics, output_every
+   namelist /qed/     n_modes, omega_mode_min, omega_mode_max,             &
+                      photon_lambda, photon_classical, photon_quantum,     &
+                      photon_memory, photon_feedback
 
 contains
 
@@ -60,6 +63,7 @@ contains
       call read_group(u, 'dmft')
       call read_group(u, 'fxc')
       call read_group(u, 'tddft')
+      call read_group(u, 'qed')
       close(u)
 
       calculation = to_lower(adjustl(calculation))
@@ -103,6 +107,7 @@ contains
       case ('dmft');    read(u, nml=dmft,    iostat=ios, iomsg=msg)
       case ('fxc');     read(u, nml=fxc,     iostat=ios, iomsg=msg)
       case ('tddft');   read(u, nml=tddft,   iostat=ios, iomsg=msg)
+      case ('qed');     read(u, nml=qed,     iostat=ios, iomsg=msg)
       end select
       if (ios > 0) call bee_error('read_input', 'error in namelist &'// &
                                   group//': '//trim(msg))
@@ -162,7 +167,7 @@ contains
          if (pair_type == 'trion') then
             call require(.not. minimum_image .and. all(image_shells == 0), &
                'minimum_image and image_shells need pair_type = ''exciton'''// &
-               ' (fixed-hole pairs are an isolated-cell model, see the notes)')
+               ' (fixed-hole pairs are an isolated-cell model, see the docs)')
          end if
          call require(.not. (minimum_image .and. any(image_shells > 0)), &
                       'use either minimum_image or image_shells, not both')
@@ -190,6 +195,13 @@ contains
          call require(n_g_max >= 0 .and. nbnd_file >= 0, &
                       'n_g_max and nbnd_file must be >= 0')
          call require(psi_spin == 1 .or. psi_spin == 2, 'psi_spin must be 1 or 2')
+      case ('dipole')
+         call keyword(dipole_kind, 'dipole_kind', &
+              [character(8) :: 'position', 'momentum', 'nabla', 'legacy'])
+         call require(n_g_max >= 0 .and. nbnd_file >= 0, &
+                      'n_g_max and nbnd_file must be >= 0')
+         call require(psi_spin == 1 .or. psi_spin == 2, 'psi_spin must be 1 or 2')
+         call require(dipole_tol >= 0.0_dp, 'dipole_tol must be >= 0')
       case ('exciton', 'trion')
          if (to_lower(adjustl(weighting)) == 'column') weighting = 'legacy'
          call keyword(weighting, 'weighting', &
@@ -220,7 +232,7 @@ contains
          call require(n_orb > 0 .and. n_eps > 1 .and. n_w > 0, &
                       '&fxc n_orb, n_eps, n_w must be > 0')
          call keyword(bubble_range, 'bubble_range', [character(8) :: 'full', 'positive'])
-      case ('tddft')
+      case ('tddft', 'qed_tddft')
          call require(nk > 0, '&system nk must be > 0')
          call require(nbnd_total > 0, '&tddft nbnd_total must be > 0')
          call require(band_min >= 1 .and. band_max >= band_min .and. &
@@ -233,7 +245,8 @@ contains
          call require(t2 > 0.0_dp .and. tau > 0.0_dp, 't2 and tau must be > 0')
          call require(output_every >= 1, 'output_every must be >= 1')
          call keyword(energy_format, 'energy_format', [character(8) :: 'qe', 'table'])
-         call keyword(dipole_format, 'dipole_format', [character(8) :: 'legacy', 'list'])
+         if (to_lower(adjustl(dipole_format)) == 'legacy') dipole_format = 'blocks'
+         call keyword(dipole_format, 'dipole_format', [character(8) :: 'blocks', 'list'])
          call keyword(dipole_unit, 'dipole_unit', [character(8) :: 'bohr', 'angstrom'])
          call keyword(gauge, 'gauge', [character(8) :: 'length', 'velocity', 'legacy'])
          call keyword(dipole_kind, 'dipole_kind', &
@@ -248,10 +261,20 @@ contains
          call keyword(envelope, 'envelope', [character(8) :: 'cos2', 'gaussian', 'sech2'])
          call keyword(fxc_mode, 'fxc_mode', &
               [character(9) :: 'none', 'adiabatic', 'memory'])
-         call keyword(current, 'current', [character(8) :: 'trace', 'eq19'])
+         if (to_lower(adjustl(current)) == 'eq19') current = 'real_part'
+         call keyword(current, 'current', [character(9) :: 'trace', 'real_part'])
          call keyword(fft_window, 'fft_window', [character(8) :: 'none', 'hann'])
          if (fxc_mode == 'memory') call require(n_memory > 0 .and. &
              len_trim(fxc_file) > 0, "fxc_mode = 'memory' needs fxc_file and n_memory > 0")
+         if (calculation == 'qed_tddft') then
+            call require(gauge == 'length', "qed_tddft needs gauge = 'length'")
+            call require(n_modes >= 1, '&qed n_modes must be >= 1')
+            call require(omega_mode_min > 0.0_dp .and. &
+                         omega_mode_max >= omega_mode_min, &
+                         '&qed needs 0 < omega_mode_min <= omega_mode_max')
+            call keyword(photon_memory, 'photon_memory', &
+                 [character(9) :: 'adiabatic', 'memory', 'none'])
+         end if
       case default
          call bee_error('read_input', 'unknown calculation "'// &
                         trim(calculation)//'"')
@@ -266,7 +289,7 @@ contains
       select case (calculation)
       case ('kernel', 'density')
          write(stdout, nml=system); write(stdout, nml=kernel)
-      case ('psi')
+      case ('psi', 'dipole')
          write(stdout, nml=kernel)
       case ('exciton', 'trion')
          write(stdout, nml=system); write(stdout, nml=casida)
@@ -276,6 +299,8 @@ contains
          write(stdout, nml=fxc)
       case ('tddft')
          write(stdout, nml=system); write(stdout, nml=tddft)
+      case ('qed_tddft')
+         write(stdout, nml=system); write(stdout, nml=tddft); write(stdout, nml=qed)
       end select
       write(stdout,'(a)') ' ============================================='
    end subroutine echo_input
