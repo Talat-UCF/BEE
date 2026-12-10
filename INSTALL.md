@@ -28,9 +28,8 @@ Other Intel builds:
     make BUILD=debug                  # -O0 -g -traceback -check all -fpe0
     make clean
 
-If your Intel MPI has no `mpiifx`, use the classic wrapper with ifx:
-
-    make FC="mpiifort -fc=ifx"
+If your Intel MPI has no `mpiifx` (versions before 2021.11), the Makefile
+uses the classic wrapper with ifx, `mpiifort -fc=ifx`, by itself.
 
 ## 2. GNU compilers
 
@@ -51,7 +50,8 @@ To use another LAPACK, for example OpenBLAS:
 | `MPI`      | `yes`, `no`         | `yes`     |
 | `BUILD`    | `release`, `debug`  | `release` |
 | `FC`       | any compiler        | chosen from `COMPILER` and `MPI` |
-| `FFLAGS`   | any flags           | chosen from `COMPILER` and `BUILD` |
+| `FFLAGS`   | any flags (command line only) | chosen from `COMPILER` and `BUILD`; an `FFLAGS` set in the shell environment is ignored |
+| `FFLAGS_EXTRA` | flags added to those of `BUILD` | none (e.g. `-xHost`) |
 | `LAPACK`   | link line           | `-qmkl=sequential` (intel), `-llapack -lblas` (gnu) |
 | `HDF5`     | `yes`, `no`         | `no` |
 | `HDF5_LIBS`| link line for HDF5  | `-lhdf5` |
@@ -68,8 +68,10 @@ If `ls outdir/prefix.save` shows `wfc1.hdf5`, build BEE with HDF5:
 On Debian/Ubuntu: `sudo apt install libhdf5-dev` and
 `make HDF5=yes HDF5_LIBS=-lhdf5_serial`. At run time the library must be
 found: add its directory to `LD_LIBRARY_PATH` if `bee.x` reports a missing
-`libhdf5.so`. With `HDF5=yes`, `make check` also runs the import test on
-`tests/si/si.save`.
+`libhdf5.so`. With `HDF5=yes`, `make check` also runs the import tests on
+`tests/si/si.save` (full mesh) and `tests/si/si_ibz.save` (irreducible
+k-points, unfolded by symmetry and compared with the full mesh), and a
+4 valence x 4 conduction band exciton with epsilon(omega) on both.
 
 ## 4. Running
 
@@ -101,13 +103,21 @@ Example SLURM script:
 ## 5. Troubleshooting
 
 * `mpiifx: command not found`: load `impi/2021.15` after `intel/2024.2`,
-  or use `make FC="mpiifort -fc=ifx"`.
-* Undefined reference to `zheev_` or `zgeev_`: the LAPACK link line is
-  missing; set `LAPACK=...`.
+  or use `make FC="mpiifort -fc=ifx"` (the Makefile does this by itself
+  when `mpiifx` is missing).
+* Undefined reference to `zheev_`, `zgeev_` or `zgemm_`: the LAPACK/BLAS
+  link line is missing; set `LAPACK=...`.
 * Segmentation fault right at the start of `kernel` on large grids: the
   Intel build already uses `-heap-arrays`; also try `ulimit -s unlimited`.
 * `make check` fails: run `make BUILD=debug check` and send
   `examples/trion/bee.out` and `examples/trion/bee_legacy.out` with the issue.
-* Memory: `kernel` with `Slater` or `density_source = 'psi'` keeps
-  n(r,r') (nr x nr reals, 200 MB for 10x10x50) on every rank; `G` needs
-  (nb^2 nk)^2 complex numbers.
+* Memory: `kernel` with `density_source = 'psi'` keeps the occupied
+  bands at all k-points on every rank (nr x n_occ x nk complex numbers:
+  1 GB for a 12x12x60 grid, 13 bands and 576 k-points). `Slater` adds
+  the rank's own nr x (nr/ranks) part of n(r,r'). The pair amplitudes
+  take 2 x nr x n_pairs complex numbers per rank (n_pairs = nk x n_val x
+  n_cond; 0.6 GB for the grid above with 2 x 2 bands). Plan about 1.5 GB
+  per rank for one band pair with Slater, and set the job memory to
+  ranks x that. The exciton step stores n_pairs^2 complex numbers a few
+  times; set `write_vectors = .false.` for many pairs (the file `vectors`
+  has n_pairs^2 lines). `G` needs (nb^2 nk)^2 complex numbers.

@@ -1,0 +1,20 @@
+! Regression test (make check with HDF5=yes): LR exciton kernel of bulk Si
+! with 4 valence x 4 conduction bands (1024 pairs), from the files of the
+! import tests. make check runs it in tests/si/pairs (full mesh) and in
+! tests/si/ibz/pairs (irreducible k-points unfolded by BEE); the two must
+! give the same excitons and dielectric function. All 8 bands are used, so
+! no group of degenerate states is cut by the band window.
+&control
+  calculation = 'kernel'
+/
+&system
+  nk = 64, ik_ref = 1, weight_file = '../weight.dat'
+/
+&kernel
+  psi_file = '../psi_grid.dat', kernels = 'LR', pair_type = 'exciton'
+  n1 = 15, n2 = 15, n3 = 15
+  nbnd_file = 8, iv = 4, ic = 5, n_val = 4, n_cond = 4
+  a1 = -5.1, 0.0, 5.1
+  a2 =  0.0, 5.1, 5.1
+  a3 = -5.1, 5.1, 0.0
+/

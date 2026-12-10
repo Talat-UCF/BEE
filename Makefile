@@ -43,10 +43,15 @@ else
 endif
 
 # Compiler: mpiifx / ifx / mpif90 / gfortran, unless FC is given
-# on the command line or in the environment (make's built-in FC is f77)
+# on the command line or in the environment (make's built-in FC is f77).
+# Intel MPI before 2021.11 has no mpiifx: then mpiifort -fc=ifx is used.
 ifeq ($(origin FC),default)
   ifeq ($(COMPILER),intel)
-    FC := $(if $(filter yes,$(MPI)),mpiifx,ifx)
+    ifeq ($(MPI),yes)
+      FC := $(if $(shell command -v mpiifx 2>/dev/null),mpiifx,mpiifort -fc=ifx)
+    else
+      FC := ifx
+    endif
   else
     FC := $(if $(filter yes,$(MPI)),mpif90,gfortran)
   endif
@@ -65,22 +70,27 @@ else
   HDF5_LIBS :=
 endif
 
-FFLAGS ?= $(FFLAGS_$(BUILD))
+# Flags come from BUILD; an FFLAGS set in the shell environment (some
+# modules do that) is ignored. To add flags: make FFLAGS_EXTRA="..."
+# (or replace them all with make FFLAGS="..." on the command line).
+ifneq ($(origin FFLAGS),command line)
+  FFLAGS := $(FFLAGS_$(BUILD)) $(FFLAGS_EXTRA)
+endif
 
 # Source files in dependency order
 SRCS := bee_kinds.f90 bee_parallel.F90 bee_variables.f90 bee_io.f90  \
         bee_input.f90 bee_qe.f90 bee_hdf5.F90 bee_qe_save.f90         \
-        bee_xc.f90 bee_density.f90 bee_import.f90                     \
+        bee_symmetry.f90 bee_xc.f90 bee_density.f90 bee_import.f90    \
         bee_kernels.f90 bee_casida.f90 bee_dmft.f90 bee_fxc.f90       \
         bee_fft.f90 bee_tddft.f90 bee.f90
 OBJS := $(addprefix $(OBJDIR)/,$(addsuffix .o,$(basename $(SRCS))))
 
 CHECKS := check-trion
 ifeq ($(HDF5),yes)
-  CHECKS += check-import
+  CHECKS += check-import check-unfold check-pairs
 endif
 
-.PHONY: all clean check check-trion check-import
+.PHONY: all clean check check-trion check-import check-unfold
 
 all: $(TARGET)
 
@@ -104,10 +114,12 @@ $(OBJDIR)/bee_input.o:     $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_io.o
 $(OBJDIR)/bee_qe.o:        $(OBJDIR)/bee_io.o
 $(OBJDIR)/bee_hdf5.o:      $(OBJDIR)/bee_parallel.o
 $(OBJDIR)/bee_qe_save.o:   $(OBJDIR)/bee_hdf5.o $(OBJDIR)/bee_io.o
+$(OBJDIR)/bee_symmetry.o:  $(OBJDIR)/bee_qe_save.o
 $(OBJDIR)/bee_xc.o:        $(OBJDIR)/bee_kinds.o
 $(OBJDIR)/bee_density.o:   $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_qe.o
 $(OBJDIR)/bee_import.o:    $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_qe.o \
-                           $(OBJDIR)/bee_qe_save.o $(OBJDIR)/bee_density.o
+                           $(OBJDIR)/bee_qe_save.o $(OBJDIR)/bee_symmetry.o \
+                           $(OBJDIR)/bee_density.o
 $(OBJDIR)/bee_kernels.o:   $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_qe.o $(OBJDIR)/bee_xc.o \
                            $(OBJDIR)/bee_density.o
 $(OBJDIR)/bee_casida.o:    $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_qe.o
@@ -148,6 +160,41 @@ check-import: $(TARGET)
 > @echo " import of the QE save directory tests/si/si.save:"
 > @cd tests/si && $(RUN) ../../$(TARGET) import.in > import.out
 > @$(CHECK_IMPORT) tests/si/import.out
+
+# Irreducible k-points of the same Si (QE with symmetry), unfolded by BEE:
+# energies, density and dipoles must agree with the nosym run above
+check-unfold: check-import
+> @echo " import of tests/si/si_ibz.save (8 k-points, unfolded by symmetry):"
+> @cd tests/si/ibz && $(RUN) ../../../$(TARGET) import.in > import.out
+> @grep "full mesh" tests/si/ibz/import.out
+> @grep -q "8 saved k-points used as they are, 56 obtained by symmetry" \
+          tests/si/ibz/import.out || { echo "   TEST FAILED"; exit 1; }
+> @bash tests/compare_import.sh tests/si tests/si/ibz 4
+
+# Several bands (4 valence x 4 conduction, 1024 pairs): LR exciton kernel,
+# excitons and epsilon(omega) of the full mesh and of the unfolded
+# irreducible k-points must agree (energies 1e-4 eV, epsilon 1e-3 of its
+# largest value)
+CHECK_PAIRS = awk 'FNR==1 {f++} f==1 && FNR<=50 {e[FNR]=$$2} \
+          f==2 && FNR<=50 {d=e[FNR]-$$2; if(d<0)d=-d; if(d>m)m=d} \
+          f==3 && !/^\#/ {for(i=2;i<=7;i++) a[FNR,i]=$$i} \
+          f==4 && !/^\#/ {for(i=2;i<=7;i++) {x=a[FNR,i]-$$i; if(x<0)x=-x; if(x>dx)dx=x; \
+                              y=$$i; if(y<0)y=-y; if(y>mx)mx=y}} \
+          END {printf "   max |dE| = %.3e eV, max |d eps| / max |eps| = %.3e\n",m,dx/mx; \
+          if(m>1e-4 || dx/mx>1e-3 || mx==0){print "   TEST FAILED"; exit 1} \
+          else print "   TEST PASSED"}'
+
+check-pairs: check-unfold
+> @echo " 4 valence x 4 conduction bands, full mesh and unfolded (Si):"
+> @mkdir -p tests/si/ibz/pairs
+> @cp tests/si/pairs/kernel.in tests/si/pairs/exciton.in tests/si/ibz/pairs/
+> @for d in tests/si/pairs tests/si/ibz/pairs; do \
+     (cd $$d && $(RUN) $(CURDIR)/$(TARGET) kernel.in > kernel.out && \
+      $(RUN) $(CURDIR)/$(TARGET) exciton.in > exciton.out) || exit 1; done
+> @awk '/lowest states/ {getline; print "   lowest exciton:", $$2, "eV (relative to the gap at Gamma)"}' \
+          tests/si/pairs/exciton.out
+> @$(CHECK_PAIRS) tests/si/pairs/Eq0 tests/si/ibz/pairs/Eq0 \
+          tests/si/pairs/epsilon_0 tests/si/ibz/pairs/epsilon_0
 
 clean:
 > rm -rf $(OBJDIR) $(BINDIR)

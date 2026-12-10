@@ -18,13 +18,13 @@ One executable, `bee.x`. The `calculation` keyword selects the task:
 
 | `calculation` | Type     | What it does |
 |---------------|----------|--------------|
-| `import`      | QE data  | Reads the QE save directory (`outdir/prefix.save`) in one run and writes everything later steps need: wavefunctions psi_nk(r) on the grid (exact), dipole matrix, density, k-point weights, band energies. Checks that the k-points are the full uniform mesh. **Default route.** |
-| `kmesh`       | QE data  | Writes the `K_POINTS crystal` card of the full k-point mesh for the QE nscf run. |
+| `import`      | QE data  | Reads the QE save directory (`outdir/prefix.save`) in one run and writes everything later steps need: wavefunctions psi_nk(r) on the grid (exact), dipole matrix, density, k-point weights, band energies. The QE run may use symmetry: BEE unfolds the irreducible k-points to the full uniform mesh (checked on the atoms and the QE weights). **Default route.** |
+| `kmesh`       | QE data  | Writes the `K_POINTS crystal` card of the full k-point mesh, for a QE nscf run without symmetry (optional). |
 | `psi`         | QE data  | Older route: real-space wavefunctions from `pw.x -pw2casino` (`prefix.pwfn.data`), plus band energies and k-points. |
 | `dipole`      | QE data  | Older route: interband dipole matrix D_nm(k) (position, momentum or gradient form) from the same pw2casino file. |
 | `density`     | static   | Ground-state density n(r), \|grad n\|, lap n and the two-point density \|gamma(r,r')\|^2 on the real-space grid, from the occupied QE wavefunctions. |
-| `kernel`      | static   | Electron-hole kernel matrices F(k,q) from the QE wavefunctions: `local`, `LDA`, `GEA`, `PW91`, `PBE` (exchange), `corr` (PW92 correlation), long-range `LR` (f = -alpha/q^2), `Slater` (PGG exchange), the trion electron-electron term `W`, and the TDDFT interaction tensor `G`. Pairs are fixed-hole (`trion`) or vertical (`exciton`). |
-| `exciton`     | static   | Two-particle (Casida, Tamm-Dancoff) eigenproblem on the k-mesh with exact treatment of the k-point weights. Exciton energies, eigenvectors, model absorption and emission spectra. |
+| `kernel`      | static   | Electron-hole kernel matrices F(p,q) from the QE wavefunctions: `local`, `LDA`, `GEA`, `PW91`, `PBE` (exchange), `corr` (PW92 correlation), long-range `LR` (f = -alpha/q^2), `Slater` (PGG exchange), the trion electron-electron term `W`, and the TDDFT interaction tensor `G`. Pairs are fixed-hole (`trion`) or vertical (`exciton`), one band pair per k-point or several valence and conduction bands (`n_val`, `n_cond`). |
+| `exciton`     | static   | Two-particle (Casida, Tamm-Dancoff) eigenproblem on the k-mesh with exact treatment of the k-point weights. Exciton energies, eigenvectors, the dielectric function epsilon(omega) from the dipoles (with and without the kernel), model absorption and emission spectra. |
 | `trion`       | static   | Like `exciton`, plus the repulsion `W` with a second electron. Trion binding energies. |
 | `dmft`        | dynamics | Single-site DMFT on the Matsubara axis with the IPT impurity solver, for one correlated site of a supercell (DOS from QE). |
 | `fxc`         | dynamics | Frequency-dependent xc kernel f_xc(omega) = 1/chi0 - 1/chi from a real-frequency self-energy, in the up-up, down-down, spin-flip and charge channels, for any number of orbitals. |
@@ -36,16 +36,17 @@ One executable, `bee.x`. The `calculation` keyword selects the task:
 Each step is one run of `bee.x` with its own input file; every step reads
 files written by the steps before it.
 
-    QE: pw.x scf -> pw.x nscf (full k-mesh: nosym, noinv) [+ projwfc.x]
+    QE: pw.x scf -> pw.x nscf (uniform k-mesh, with or without symmetry) [+ projwfc.x]
       -> import
       -> kernel -> exciton | trion
       -> dmft -> (analytic continuation) -> fxc
       -> tddft | qed_tddft
 
 1. **Quantum ESPRESSO.** Run `pw.x` (scf, then nscf with the bands you
-   need) on a k-point mesh with `nosym = .true.` and `noinv = .true.`,
-   so that the save directory holds every point of the mesh with equal
-   weights. `calculation = 'kmesh'` writes the matching `K_POINTS` card.
+   need) on a uniform k-point mesh (`K_POINTS automatic`). Symmetry can
+   stay on: `import` rebuilds the states on the full mesh from the
+   irreducible k-points. A run with `nosym = .true.` and `noinv = .true.`
+   (all mesh points, equal weights) is read as it is.
    QE built with or without HDF5 both work (HDF5 needs `make HDF5=yes`).
    For DMFT, also run `projwfc.x` (projected DOS).
 2. **`import`** reads `outdir/prefix.save` once and writes `psi_file`
@@ -69,7 +70,12 @@ Static properties:
    only with an xc term).
 6. **`exciton`** and **`trion`** solve the Casida equation with the kernel
    files, the energies (`energy_file`, e.g. one column of
-   `band_energies.dat` with `energy_unit = 'ev'`) and the weights.
+   `band_energies.dat` with `energy_unit = 'ev'`) and the weights. With
+   several bands (`n_val`, `n_cond` in the kernel run) set
+   `pair_file = 'pairs.dat'`: the pairs and their energies then come from
+   `pairs.dat` and `band_energies.dat`, and `write_epsilon = .true.`
+   (exciton) writes epsilon(omega) from `dipole_matrix.dat`. Choose band
+   windows that do not cut a group of degenerate states at any k-point.
 
 Dynamics:
 
@@ -144,8 +150,8 @@ comments. Example (`examples/trion/bee.in`):
 |------------|----------------------------|---------------|
 | `&control` | all                        | `calculation`, `verbosity` |
 | `&system`  | density, kernel, exciton, trion, tddft, qed_tddft | `nk`, `ik_ref`, `energy_file`, `energy_v_file`, `energy_unit`, `weight_file` |
-| `&kernel`  | import, kmesh, psi, dipole, density, kernel | `qe_save_dir`, `k_mesh`, `k_shift`, `write_psi`, `write_dipole`, `write_density`, `psi_format`, `psi_file`, `kernels`, `pair_type`, `xc_form`, `n1 n2 n3`, `nbnd_file`, `iv`, `ic`, `a1 a2 a3` (bohr), `alpha_lr`, `minimum_image`, `image_shells`, `density_source`, `n_occ`, `write_nonloc`, `g_bands`, `pwfn_file`, `psi_phase`, `n_g_max`, `psi_spin`, `psi_normalize`, `dipole_file`, `dipole_kind`, `dipole_tol` |
-| `&casida`  | exciton, trion             | `kernel_file`, `kernel_scale`, `epsilon`, `corr_file`, `x_corr`, `w_file`, `epsilon_ee`, `ee_spin_factor`, `exciton_energy`, `weighting`, `spectra`, `oscillator`, `lineshape`, `broadening`, `omega_*` |
+| `&kernel`  | import, kmesh, psi, dipole, density, kernel | `qe_save_dir`, `k_mesh`, `k_shift`, `write_psi`, `write_dipole`, `write_density`, `psi_format`, `psi_file`, `kernels`, `pair_type`, `xc_form`, `n1 n2 n3`, `nbnd_file`, `iv`, `ic`, `n_val`, `n_cond`, `pair_file`, `a1 a2 a3` (bohr), `alpha_lr`, `minimum_image`, `image_shells`, `density_source`, `n_occ`, `write_nonloc`, `g_bands`, `pwfn_file`, `psi_phase`, `n_g_max`, `psi_spin`, `psi_normalize`, `dipole_file`, `dipole_kind`, `dipole_tol` |
+| `&casida`  | exciton, trion             | `kernel_file`, `kernel_scale`, `epsilon`, `corr_file`, `x_corr`, `w_file`, `epsilon_ee`, `ee_spin_factor`, `exciton_energy`, `weighting`, `pair_file`, `band_energy_file`, `scissor`, `write_epsilon`, `dipole_file`, `write_vectors`, `spectra`, `oscillator`, `lineshape`, `broadening`, `omega_*` |
 | `&dmft`    | dmft                       | `dos_file`, `n_site`, `n_orb`, `n_eps`, `d_eps`, `dos_column_map`, `imp_site`, `n_corr`, `temperature`, `n_matsubara`, `u_start`, `u_step`, `n_u`, `j_over_u`, `mix`, `tol_sigma`, `update_mu`, `n_electrons` |
 | `&fxc`     | fxc                        | `dos_file`, `n_orb`, `n_eps`, `skip_cols`, `sigma_file`, `n_w`, `mu`, `mu0`, `delta`, `a_sr`, `a_si`, `bubble_range`, `write_orbital` |
 | `&tddft`   | tddft, qed_tddft           | `band_energy_file`, `energy_format`, `nbnd_total`, `band_min`, `band_max`, `n_occ`, `dipole_file`, `dipole_unit`, `gauge`, `dipole_kind`, `scissor`, `t2`, `t_max`, `n_time`, `e_max`, `omega0`, `envelope`, `tau`, `t_center`, `pol_e1`, `pol_e2`, `n_phi`, `fxc_mode`, `g_file`, `fxc_file` |
@@ -175,13 +181,13 @@ equations behind every option are in `docs/bee_subroutines.tex`.
 
 | calculation | Files |
 |-------------|-------|
-| import  | `psi_file`, `dipole_file`, `density.dat`, `weight.dat`, `kpoints.dat` (Cartesian and crystal k, mesh index), `band_energies.dat`, `energy` (band `ic`, Hartree) |
+| import  | `psi_file`, `dipole_file`, `density.dat`, `weight.dat`, `kpoints.dat` (full mesh: Cartesian and crystal k, source QE k-point, symmetry operation, time reversal), `band_energies.dat`, `energy` (band `ic`, Hartree); all in mesh order |
 | kmesh   | `kpoints_card.txt` (`K_POINTS crystal` card for the nscf run) |
 | psi     | `psi_file`, `band_energies.dat` (band energies in eV, one line per k-point), `kpoints_pwfn.dat` |
 | dipole  | `dipole_file` (k, n, m: three lines x, y, z), `band_energies.dat`, `kpoints_pwfn.dat` |
 | density | `density.dat` (n, \|grad n\|, lap n), `density_nonloc.dat` |
-| kernel  | `F_tr_kq_<name>.dat` or `F_kq_<name>.dat`, `W_kq.dat`: lines `i j (re,im)`; `G_kp.dat`: `k p l m a b (re,im)` |
-| exciton, trion | `Eq0` (state, energy in eV relative to E(k_ref); negative = bound), `vectors`, `absorption_0`, `emission_0` |
+| kernel  | `F_tr_kq_<name>.dat` or `F_kq_<name>.dat`, `W_kq.dat`: lines `i j (re,im)` (i, j: pairs); `pairs.dat` (the pairs k, v, c and the cell volume); `G_kp.dat`: `k p l m a b (re,im)` |
+| exciton, trion | `Eq0` (state, energy in eV relative to E(k_ref); negative = bound), `vectors`, `absorption_0`, `emission_0`; with `write_epsilon`: `epsilon_0` and `epsilon_ip_0` (omega in eV, Im eps xx yy zz, Re eps xx yy zz) |
 | dmft    | `Sigma_U<U>.dat`, `Sigma_MF_U<U>.dat`, `Gw_imp_U<U>.dat`, `dos_imp_up.dat`, `dos_imp_down.dat`, `norm` |
 | fxc     | `fxc_11`, `fxc_44`, `fxc_23`, `fxc_32`, `fxc_tot` (and `fxc_*_orbN`): omega, Re, Im |
 | tddft   | `tddft_field.dat`, `tddft_time.dat` (occupations and currents), `tddft_spectrum.dat`, `tddft_harmonics.dat` |
@@ -191,7 +197,9 @@ equations behind every option are in `docs/bee_subroutines.tex`.
 
     src/            Fortran sources (one module per file)
     examples/       one input per calculation; examples/trion holds the trion regression tests
-    tests/          regression data: tests/si/si.save (QE save directory of bulk Si)
+    tests/          regression data: QE save directories of bulk Si, full mesh
+                    (tests/si/si.save) and irreducible k-points (tests/si/si_ibz.save);
+                    compare_import.sh compares two import runs
     docs/           bee_subroutines.tex: physics and numerics of every routine
     legacy/         the original stand-alone programs, kept for reference
     Makefile        build system (Intel or GNU, with or without MPI)
