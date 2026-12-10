@@ -59,6 +59,13 @@ module bee_variables
    integer  :: nbnd_file = 0           !< bands stored per k in psi_file
    integer  :: iv = 0                  !< valence band index (hole)
    integer  :: ic = 0                  !< conduction band index (electron)
+   !> number of valence bands (iv-n_val+1..iv) and conduction bands
+   !> (ic..ic+n_cond-1) in the pair basis; 1, 1 = one pair per k-point
+   integer  :: n_val = 1, n_cond = 1
+   !> list of the pairs (k, v, c): written by 'kernel' ('pairs.dat' if
+   !> blank); 'exciton'/'trion': blank = one pair per k-point with
+   !> energy_file, else the pairs of this file with band_energy_file
+   character(len=len_path) :: pair_file = ' '
    real(dp) :: a1(3) = 0.0_dp, a2(3) = 0.0_dp, a3(3) = 0.0_dp  !< bohr
    real(dp) :: n_min = 1.0e-12_dp      !< density below which f_xc = 0
    !> long-range kernel f(q) = -alpha_lr/q^2, i.e. -alpha_lr/(4 pi |r-r'|)
@@ -138,6 +145,10 @@ module bee_variables
    integer  :: n_omega        = 1001
    real(dp) :: gamma2         = 0.01_dp  !< eV^2, legacy lineshape
    real(dp) :: temperature_em = 0.01_dp  !< eV, emission (Boltzmann factor)
+   !> 'exciton' with pair_file: dielectric function epsilon_0 (and the
+   !> independent-particle epsilon_ip_0) from dipole_file (position, bohr)
+   !> and band_energy_file; scissor (see &tddft) also shifts the pairs
+   logical  :: write_epsilon = .false.
    real(dp) :: emission_scale = 0.8_dp/1600.0_dp
 
    ! ======================================================= &dmft / &fxc

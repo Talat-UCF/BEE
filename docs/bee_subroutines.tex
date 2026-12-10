@@ -349,22 +349,32 @@ its rows, so the full $n_r\times n_r$ matrix is never stored
 \end{description}
 
 \subsection{Kernel matrices: module \code{bee\_kernels}}
-\paragraph{Pair amplitudes.} With hole band $i_v$ and electron band $i_c$,
+\paragraph{Pair amplitudes.} The pairs $p=(\bk,v,c)$ run over the
+valence bands $v=i_v-n_v+1,\dots,i_v$ and the conduction bands
+$c=i_c,\dots,i_c+n_c-1$ (\code{n\_val}, \code{n\_cond}, default 1 each:
+one pair per k-point, $p=\bk$),
 \begin{equation}
-B(\br,\bk)=\begin{cases}
-\psi_{i_c\bk}(\br)\,\psi^*_{i_v\bk_{\rm ref}}(\br) &
-\code{pair\_type='trion'} \text{ (hole fixed; files \code{F\_tr\_kq\_*})},\\
-\psi_{i_c\bk}(\br)\,\psi^*_{i_v\bk}(\br) &
+B(\br,p)=\begin{cases}
+\psi_{c\bk}(\br)\,\psi^*_{v\bk_{\rm ref}}(\br) &
+\code{pair\_type='trion'} \text{ (hole fixed, $n_v=1$; files \code{F\_tr\_kq\_*})},\\
+\psi_{c\bk}(\br)\,\psi^*_{v\bk}(\br) &
 \code{pair\_type='exciton'} \text{ (vertical pairs; files \code{F\_kq\_*})},
 \end{cases}
 \end{equation}
+with index $p=((\bk-1)n_v+v-i_v+n_v-1)n_c+c-i_c+1$ (\code{pair\_index}),
 and the kernel matrix
 \begin{equation}
-F(\bk,\bq)=\int d^3r\,d^3r'\;B^*(\br,\bk)\,f_{xc}(\br,\br')\,B(\br',\bq).
+F(p,q)=\int d^3r\,d^3r'\;B^*(\br,p)\,f_{xc}(\br,\br')\,B(\br',q).
 \end{equation}
+The list of pairs is written to \code{pair\_file} (default
+\code{pairs.dat}): a comment, the line \code{np nk n\_val n\_cond iv ic
+nbnd\_file volume pair\_type} (volume in bohr$^3$), then \code{p k v c}.
+A band window should not cut a group of degenerate states at any $\bk$:
+the states of such a group are defined only up to a unitary mixing, and a
+cut group makes the results depend on it.
 
 \paragraph{\code{run\_kernels}.} Parses \code{kernels}, sets up the grid,
-reads bands $i_v,i_c$ for all k (\code{read\_psi\_bands}), builds $B$,
+reads the $n_v+n_c$ bands for all k (\code{read\_psi\_bands}), builds $B$,
 obtains $n$, $\nabla n$, $\nabla^2n$, $n_{\rm nl}$ either from files
 (\code{density\_source='file'}) or from \code{psi\_file}
 (\code{'psi'}, bands $1..$\code{n\_occ}), computes the requested matrices
@@ -372,7 +382,8 @@ and writes \code{<kernel\_prefix><name>.dat}, \code{W\_kq.dat},
 \code{G\_kp.dat}.
 
 \paragraph{\code{local\_kernel}.} For $f_{xc}=f(\br)\delta(\br-\br')$:
-$F=\Delta V\,B^\dagger\mathrm{diag}(f)B$ (grid split over ranks).
+$F=\Delta V\,B^\dagger\mathrm{diag}(f)B$ (grid split over ranks, one
+\code{ZGEMM}).
 
 \paragraph{\code{nonlocal\_kernel}.} For $f_{xc}=g(\br,\br')/|\br-\br'|$:
 \begin{equation}
@@ -382,8 +393,11 @@ B(\br',\bq)\;+\;c_{\rm self}\,g(\br,\br)\sum_{\br}B^*(\br,\bk)B(\br,\bq),
 \end{equation}
 where $\sum'$ omits $\mathbf R=0$ at $\br=\br'$. The $\br=\br'$ term
 integrates $1/s$ over a sphere of volume $\Delta V$,
-$c_{\rm self}=2\pi(3/4\pi)^{2/3}\Delta V^{5/3}$. Each row of the bracket is
-built on the fly (memory $O(n_r)$), cost $O(n_r^2n_kN_{\mathbf R})$.
+$c_{\rm self}=2\pi(3/4\pi)^{2/3}\Delta V^{5/3}$. The rows of the bracket
+are built on the fly, 64 at a time, and multiplied by the real and
+imaginary parts of $B$ (two \code{DGEMM}); then $F=\Delta V^2B^\dagger(KB)$
+(\code{ZGEMM}). Memory: $B$ twice ($n_r\times n_p$ complex), cost
+$O(n_r^2(n_p+N_{\mathbf R}))$ with $n_p$ the number of pairs.
 \begin{itemize}
 \item \code{LR}: $f(q)=-\alpha/q^2$, i.e.\ $g=-\alpha/4\pi$
 (\code{alpha\_lr}, default $4\pi$). With the default and the screening
@@ -418,15 +432,16 @@ the home cell only (lines \code{rl=dsqrt((rx-rxp)**2+...)} of
 \code{F\_tr\_kq\_LR.f} and \code{w\_kq.f}); this is the default here.
 The Slater kernel always uses the home cell (where $n_{\rm nl}$ is known).
 
-\paragraph{\code{pair\_overlap}.} $\sum_\br B^*(\br,\bk)B(\br,\bq)$.
+\paragraph{\code{pair\_overlap}.} $\sum_\br B^*(\br,p)B(\br,q)$.
 
 \paragraph{\code{ee\_kernel} (trions).} Repulsion with a second electron
 in $(i_c,\bk_{\rm ref})$:
 \begin{equation}
 V(\br)=\Delta V\sum_{\br'\neq\br}\frac{n_{\rm ref}(\br')}{|\br-\br'|}
 +\frac{c_{\rm self}}{\Delta V}n_{\rm ref}(\br),\qquad
-W(\bk,\bq)=\Delta V\sum_\br\psi^*_{i_c\bk}V\psi_{i_c\bq},
+W(p,q)=\Delta V\sum_\br\psi^*_{c\bk}V\psi_{c'\bq},
 \end{equation}
+for the electron states $p=(\bk,c)$, $q=(\bq,c')$ (needs $n_v=1$),
 $n_{\rm ref}=|\psi_{i_c\bk_{\rm ref}}|^2$; home cell only (the potential of
 a periodic extra charge is not defined).
 
@@ -513,7 +528,39 @@ E(\bk)=\begin{cases}\epsilon_c(\bk)-\epsilon_v(\bk)&\text{exciton}
 K=\frac{s_K}{\varepsilon}F+x_cF^c+\Big[\frac{s_{ee}}{\varepsilon_{ee}}W\Big]_{\rm trion}.
 \end{gather}
 $\Omega_\lambda-E(\bk_{\rm ref})$ (without $E_{\rm exc}$) is written in
-eV to \code{Eq0}; negative values are bound states.
+eV to \code{Eq0}; negative values are bound states. A \code{scissor} (eV)
+is added to $E$.
+
+\paragraph{Several bands.} With \code{pair\_file} (written by the kernel
+run) the basis is its list of pairs $p=(\bk,v,c)$, $w_p=w_\bk$, and
+\begin{equation}
+E(p)=\begin{cases}\epsilon_c(\bk)-\epsilon_v(\bk)&\text{exciton}\\
+\epsilon_c(\bk)+E_{\rm exc}&\text{trion}\end{cases}
+\end{equation}
+from \code{band\_energy\_file} (eV, one line per k-point, all bands;
+\code{band\_energies.dat} of \code{import}); $E(\bk_{\rm ref})$ is the
+energy of the pair $(\bk_{\rm ref},i_v,i_c)$. Everything else is as for
+one pair per k-point, with $\bk$ replaced by $p$.
+
+\paragraph{\code{write\_eps} (\code{write\_epsilon}, exciton).} The
+dielectric function along $x,y,z$ from the eigenvectors $X_S$ (normalised,
+see below) and the position dipoles $\mathbf r_{vc}(\bk)=\langle v\bk|
+\mathbf r|c\bk\rangle$ of \code{dipole\_file} (bohr, from \code{import}):
+\begin{gather}
+\mathbf t_S=\sum_p X_S(p)\sqrt{w_p}\,\mathbf r_{vc}(\bk),\\
+\varepsilon_{jj}(\omega)=1-\frac{4\pi}{V}\sum_S|t_{S,j}|^2
+\Big[\frac1{\omega-\Omega_S+i\delta}-\frac1{\omega+\Omega_S+i\delta}\Big],
+\end{gather}
+$V$ the cell volume (from \code{pair\_file}), $\delta=$\code{broadening},
+atomic units. The QE weights sum to 2, so both spin channels are included
+(singlet excitons). Without the kernel ($X_S$ = one pair) this is the
+independent-particle result, $\mathrm{Im}\,\varepsilon=\frac{4\pi^2}{V}
+\sum_p w_p|r_{vc,j}|^2\delta(\omega-E_p)$, written to \code{epsilon\_ip\_0};
+the excitonic one goes to \code{epsilon\_0} (columns $\omega$ in eV,
+$\mathrm{Im}\,\varepsilon_{xx,yy,zz}$, $\mathrm{Re}\,\varepsilon_{xx,yy,zz}$).
+The dipoles are $-i\mathbf p_{vc}/(\epsilon_v-\epsilon_c)$ (no
+non-local pseudopotential commutator), and $V$ includes any vacuum of a
+slab.
 
 \paragraph{Weights.} With $D=\mathrm{diag}(w)$, $M=E+KD$ is similar to
 $D^{1/2}MD^{-1/2}=E+D^{1/2}KD^{1/2}$, which is Hermitian when $K$ is. Both
