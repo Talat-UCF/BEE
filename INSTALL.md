@@ -70,7 +70,8 @@ On Debian/Ubuntu: `sudo apt install libhdf5-dev` and
 found: add its directory to `LD_LIBRARY_PATH` if `bee.x` reports a missing
 `libhdf5.so`. With `HDF5=yes`, `make check` also runs the import tests on
 `tests/si/si.save` (full mesh) and `tests/si/si_ibz.save` (irreducible
-k-points, unfolded by symmetry and compared with the full mesh).
+k-points, unfolded by symmetry and compared with the full mesh), and a
+4 valence x 4 conduction band exciton with epsilon(omega) on both.
 
 ## 4. Running
 
@@ -113,6 +114,10 @@ Example SLURM script:
 * Memory: `kernel` with `density_source = 'psi'` keeps the occupied
   bands at all k-points on every rank (nr x n_occ x nk complex numbers:
   1 GB for a 12x12x60 grid, 13 bands and 576 k-points). `Slater` adds
-  the rank's own nr x (nr/ranks) part of n(r,r'). Plan about 1.5 GB per
-  rank for that case, and set the job memory to ranks x that. `G` needs
-  (nb^2 nk)^2 complex numbers.
+  the rank's own nr x (nr/ranks) part of n(r,r'). The pair amplitudes
+  take 2 x nr x n_pairs complex numbers per rank (n_pairs = nk x n_val x
+  n_cond; 0.6 GB for the grid above with 2 x 2 bands). Plan about 1.5 GB
+  per rank for one band pair with Slater, and set the job memory to
+  ranks x that. The exciton step stores n_pairs^2 complex numbers a few
+  times; set `write_vectors = .false.` for many pairs (the file `vectors`
+  has n_pairs^2 lines). `G` needs (nb^2 nk)^2 complex numbers.

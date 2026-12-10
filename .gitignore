@@ -99,6 +99,10 @@ tests/*/*.dat
 tests/*/energy
 tests/*/*/*.dat
 tests/*/*/energy
+tests/*/*/Eq0
+tests/*/*/vectors
+tests/*/*/epsilon_*
+tests/si/ibz/pairs/
 # ---- LaTeX
 docs/*.aux
 docs/*.log

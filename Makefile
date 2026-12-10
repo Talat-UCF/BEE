@@ -87,7 +87,7 @@ OBJS := $(addprefix $(OBJDIR)/,$(addsuffix .o,$(basename $(SRCS))))
 
 CHECKS := check-trion
 ifeq ($(HDF5),yes)
-  CHECKS += check-import check-unfold
+  CHECKS += check-import check-unfold check-pairs
 endif
 
 .PHONY: all clean check check-trion check-import check-unfold
@@ -170,6 +170,31 @@ check-unfold: check-import
 > @grep -q "8 saved k-points used as they are, 56 obtained by symmetry" \
           tests/si/ibz/import.out || { echo "   TEST FAILED"; exit 1; }
 > @bash tests/compare_import.sh tests/si tests/si/ibz 4
+
+# Several bands (4 valence x 4 conduction, 1024 pairs): LR exciton kernel,
+# excitons and epsilon(omega) of the full mesh and of the unfolded
+# irreducible k-points must agree (energies 1e-4 eV, epsilon 1e-3 of its
+# largest value)
+CHECK_PAIRS = awk 'FNR==1 {f++} f==1 && FNR<=50 {e[FNR]=$$2} \
+          f==2 && FNR<=50 {d=e[FNR]-$$2; if(d<0)d=-d; if(d>m)m=d} \
+          f==3 && !/^\#/ {for(i=2;i<=7;i++) a[FNR,i]=$$i} \
+          f==4 && !/^\#/ {for(i=2;i<=7;i++) {x=a[FNR,i]-$$i; if(x<0)x=-x; if(x>dx)dx=x; \
+                              y=$$i; if(y<0)y=-y; if(y>mx)mx=y}} \
+          END {printf "   max |dE| = %.3e eV, max |d eps| / max |eps| = %.3e\n",m,dx/mx; \
+          if(m>1e-4 || dx/mx>1e-3 || mx==0){print "   TEST FAILED"; exit 1} \
+          else print "   TEST PASSED"}'
+
+check-pairs: check-unfold
+> @echo " 4 valence x 4 conduction bands, full mesh and unfolded (Si):"
+> @mkdir -p tests/si/ibz/pairs
+> @cp tests/si/pairs/kernel.in tests/si/pairs/exciton.in tests/si/ibz/pairs/
+> @for d in tests/si/pairs tests/si/ibz/pairs; do \
+     (cd $$d && $(RUN) $(CURDIR)/$(TARGET) kernel.in > kernel.out && \
+      $(RUN) $(CURDIR)/$(TARGET) exciton.in > exciton.out) || exit 1; done
+> @awk '/lowest states/ {getline; print "   lowest exciton:", $$2, "eV (relative to the gap at Gamma)"}' \
+          tests/si/pairs/exciton.out
+> @$(CHECK_PAIRS) tests/si/pairs/Eq0 tests/si/ibz/pairs/Eq0 \
+          tests/si/pairs/epsilon_0 tests/si/ibz/pairs/epsilon_0
 
 clean:
 > rm -rf $(OBJDIR) $(BINDIR)
