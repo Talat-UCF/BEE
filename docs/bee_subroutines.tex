@@ -340,9 +340,12 @@ and the exact metric of the (possibly non-orthogonal) cell,
 \nabla^2n=\sum_{ij}(\mathbf b_i\cdot\mathbf b_j)\,\partial_i\partial_jn .
 \end{equation}
 The error is $O(h^2)$.
-\item[\code{density\_nonlocal}] $\Phi=\Psi\,\mathrm{diag}(\sqrt{w})$
-($n_r\times n_{\rm occ}n_k$), $\gamma=\Phi\Phi^\dagger$, columns split
-over ranks.
+\item[\code{density\_nonlocal}] $\gamma=\sum_{\bk}w_{\bk}\Psi_{\bk}\Psi_{\bk}^\dagger$
+with $\Psi_{\bk}$ the $n_r\times n_{\rm occ}$ occupied states at $\bk$ (one
+\code{ZGEMM} per $k$-point). Each rank builds only its own columns $\br$
+of $n_{\rm nl}(\br',\br)$, the same ones \code{nonlocal\_kernel} uses for
+its rows, so the full $n_r\times n_r$ matrix is never stored
+(\code{calculation='density'} adds the columns up to write the file).
 \end{description}
 
 \subsection{Kernel matrices: module \code{bee\_kernels}}

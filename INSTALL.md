@@ -104,12 +104,15 @@ Example SLURM script:
 * `mpiifx: command not found`: load `impi/2021.15` after `intel/2024.2`,
   or use `make FC="mpiifort -fc=ifx"` (the Makefile does this by itself
   when `mpiifx` is missing).
-* Undefined reference to `zheev_` or `zgeev_`: the LAPACK link line is
-  missing; set `LAPACK=...`.
+* Undefined reference to `zheev_`, `zgeev_` or `zgemm_`: the LAPACK/BLAS
+  link line is missing; set `LAPACK=...`.
 * Segmentation fault right at the start of `kernel` on large grids: the
   Intel build already uses `-heap-arrays`; also try `ulimit -s unlimited`.
 * `make check` fails: run `make BUILD=debug check` and send
   `examples/trion/bee.out` and `examples/trion/bee_legacy.out` with the issue.
-* Memory: `kernel` with `Slater` or `density_source = 'psi'` keeps
-  n(r,r') (nr x nr reals, 200 MB for 10x10x50) on every rank; `G` needs
+* Memory: `kernel` with `density_source = 'psi'` keeps the occupied
+  bands at all k-points on every rank (nr x n_occ x nk complex numbers:
+  1 GB for a 12x12x60 grid, 13 bands and 576 k-points). `Slater` adds
+  the rank's own nr x (nr/ranks) part of n(r,r'). Plan about 1.5 GB per
+  rank for that case, and set the job memory to ranks x that. `G` needs
   (nb^2 nk)^2 complex numbers.
