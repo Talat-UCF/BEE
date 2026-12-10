@@ -88,26 +88,22 @@ contains
       real(dp),      intent(in)  :: rho(g%nr)
       real(dp),      intent(out) :: grad(g%nr), lap(g%nr)
       real(dp) :: b(3,3), m(3,3), d1(3), d2(3,3), h(3), gv(3)
-      integer  :: i1, i2, i3, i, j, ir, nn(3), c(3), e(3,3)
+      integer  :: i1, i2, i3, i, j, ir, nn(3), c(3)
       b  = reciprocal_vectors(g)
       m  = matmul(transpose(b), b)                ! m(i,j) = b_i . b_j
       nn = [g%n1, g%n2, g%n3]
       h  = 1.0_dp/real(nn, dp)                    ! fractional step
-      e  = 0
-      do i = 1, 3
-         e(i,i) = 1
-      end do
       do i1 = 1, g%n1
          do i2 = 1, g%n2
             do i3 = 1, g%n3
                c  = [i1, i2, i3]
                ir = grid_index(g, i1, i2, i3)
                do i = 1, 3
-                  d1(i) = (at(c + e(:,i)) - at(c - e(:,i)))/(2.0_dp*h(i))
-                  d2(i,i) = (at(c + e(:,i)) - 2.0_dp*rho(ir) + at(c - e(:,i)))/h(i)**2
+                  d1(i) = (at(1, i, 0, i) - at(-1, i, 0, i))/(2.0_dp*h(i))
+                  d2(i,i) = (at(1, i, 0, i) - 2.0_dp*rho(ir) + at(-1, i, 0, i))/h(i)**2
                   do j = i + 1, 3
-                     d2(i,j) = (at(c + e(:,i) + e(:,j)) - at(c + e(:,i) - e(:,j)) &
-                              - at(c - e(:,i) + e(:,j)) + at(c - e(:,i) - e(:,j))) &
+                     d2(i,j) = (at(1, i, 1, j) - at(1, i, -1, j) &
+                              - at(-1, i, 1, j) + at(-1, i, -1, j)) &
                               /(4.0_dp*h(i)*h(j))
                      d2(j,i) = d2(i,j)
                   end do
@@ -119,11 +115,16 @@ contains
          end do
       end do
    contains
-      !> density at grid point c (periodic wrap-around)
-      real(dp) function at(cc)
-         integer, intent(in) :: cc(3)
+      !> density at grid point c + si e_i + sj e_j (unit steps along the
+      !> grid directions i and j, periodic wrap-around). Scalar arguments,
+      !> so no array temporary is made for each call.
+      real(dp) function at(si, i, sj, j)
+         integer, intent(in) :: si, i, sj, j
          integer :: w(3)
-         w = modulo(cc - 1, nn) + 1
+         w = c
+         w(i) = w(i) + si
+         w(j) = w(j) + sj
+         w = modulo(w - 1, nn) + 1
          at = rho(grid_index(g, w(1), w(2), w(3)))
       end function at
    end subroutine density_derivatives
