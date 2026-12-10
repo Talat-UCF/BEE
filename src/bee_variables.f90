@@ -48,7 +48,11 @@ module bee_variables
    character(len=len_path) :: w_output_file       = 'W_kq.dat'
    character(len=len_path) :: g_output_file       = 'G_kp.dat'
    !> space separated list of: local LDA GEA PW91 PBE corr LR Slater W G
+   !> fxcG vbar
    character(len=256) :: kernels = 'LR'
+   !> kernels 'fxcG' and 'vbar' (exciton pairs): f_xc(G,G') at q -> 0 and
+   !> |q+G| of a Yambo run, converted by tools/fxc_to_bee.py
+   character(len=len_path) :: fxcg_file = 'fxc_bee.bin'
    !> 'trion'  : B(r,k) = psi_{ic,k}(r) psi*_{iv,k_ref}(r)  (hole fixed)
    !> 'exciton': B(r,k) = psi_{ic,k}(r) psi*_{iv,k}(r)      (vertical)
    character(len=16) :: pair_type = 'trion'

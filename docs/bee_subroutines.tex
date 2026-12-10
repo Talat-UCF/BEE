@@ -434,6 +434,36 @@ The Slater kernel always uses the home cell (where $n_{\rm nl}$ is known).
 
 \paragraph{\code{pair\_overlap}.} $\sum_\br B^*(\br,p)B(\br,q)$.
 
+\paragraph{\code{gspace\_kernels} (\code{fxcG}, \code{vbar}; exciton
+pairs).} Kernels given in plane waves at $\mathbf q\to0$,
+$f(\br,\br')=\frac1V\sum_{\mathbf G\mathbf G'}e^{i\mathbf G\cdot\br}
+f_{\mathbf G\mathbf G'}e^{-i\mathbf G'\cdot\br'}$, read from
+\code{fxcg\_file} (written by \code{tools/fxc\_to\_bee.py} from the
+\code{.npz} of Yambo's \code{fxc\_export.py}: Miller indices of the
+$\mathbf G$ in this cell, $|\mathbf q+\mathbf G|$, the optical
+$\mathbf q_0$ and $f_{\mathbf G\mathbf G'}$):
+\begin{gather}
+F(p,q)=\frac1V\sum_{\mathbf G\mathbf G'}\rho_p^*(\mathbf G)\,
+f_{\mathbf G\mathbf G'}\,\rho_q(\mathbf G'),\qquad
+\rho_p(\mathbf G)=\langle c\bk|e^{i\mathbf G\cdot\br}|v\bk\rangle
+=\Delta V\sum_\br B^*(\br,p)\,e^{i\mathbf G\cdot\br},\\
+\rho_p(0)=i\,\mathbf q_0\cdot\langle c\bk|\br|v\bk\rangle
+\quad\text{(\code{dipole\_file})}.
+\end{gather}
+\code{fxcG} uses $f=f_{xc}$ of the file, \code{vbar} the exchange
+$f_{\mathbf G\mathbf G'}=\delta_{\mathbf G\mathbf G'}4\pi/|\mathbf q_0+
+\mathbf G|^2$ for $\mathbf G\neq0$, with $|\mathbf q+\mathbf G|$ of the file
+(so a Coulomb cutoff of that run is kept). With the weights $w=2/N_k$ the
+Casida matrix holds $\frac{2}{VN_k}\rho^\dagger f\rho$, which is Yambo's
+$c\,S\,v^\dagger f_{xc}vS$ with $c=1/(VN_k)$ and $S^2=2$; \code{vbar} gives
+the singlet exchange $2\bar v$. A static kernel built to reproduce the W
+part of a BSE (Yambo's \code{BSEChiOut='nqs-res'}) does so only for the
+transitions of that BSE: use the same bands and k-points. The grid must hold
+the $\mathbf G$ ($n_i>2\max|m_i|$). The output also gives
+$\sum_{\mathbf G\mathbf G'}|\rho_p||f||\rho_p|/|F(p,p)|$, how much the terms
+of $F$ cancel: a large value makes $F$ sensitive to small differences
+between these pair densities and those of the run that produced $f$.
+
 \paragraph{\code{ee\_kernel} (trions).} Repulsion with a second electron
 in $(i_c,\bk_{\rm ref})$:
 \begin{equation}

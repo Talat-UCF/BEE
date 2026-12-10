@@ -15,6 +15,13 @@
 !>     W(k,q) = dV sum_r psi_c*(r,k) V_ref(r) psi_c(r,q)
 !>  TDDFT interaction tensor:          G
 !>     G(l,m,a,b,k,p) = dV sum_r psi*_lk(r) psi_mk(r) psi_ap(r) psi*_bp(r)
+!>  plane-wave kernels (exciton pairs, q -> 0; fxcg_file):  fxcG, vbar
+!>     F(p,q) = (1/V) sum_GG' rho*_p(G) f(G,G') rho_q(G')
+!>     rho_p(G) = <c k|exp(iG.r)|v k>  (G = 0: i q0 . <c k|r|v k>, dipole_file)
+!>       fxcG: f = f_xc(G,G') of a Yambo run (e.g. the static kernel whose
+!>             Casida matrix is the W part of the BSE)
+!>       vbar: f = 4 pi/|q+G|^2 delta_GG', G /= 0 (exchange; |q+G| from
+!>             the same file, so a Coulomb cutoff of that run is kept)
 !>
 !> Pair amplitude B(r,p) = psi_{c,k}(r) psi*_{v,k_ref}(r) for
 !> pair_type = 'trion' (hole fixed at k_ref) and psi_{c,k} psi*_{v,k}
@@ -28,7 +35,7 @@ module bee_kernels
    use bee_kinds
    use bee_variables
    use bee_parallel
-   use bee_io, only: write_kmatrix, to_lower, open_new
+   use bee_io, only: write_kmatrix, to_lower, open_new, open_old
    use bee_qe
    use bee_xc, only: xc_kernel
    use bee_density, only: density_from_psi, density_derivatives, &
@@ -37,9 +44,10 @@ module bee_kernels
    private
    public :: run_kernels
 
-   integer, parameter :: nknown = 10
+   integer, parameter :: nknown = 12
    character(len=*), parameter :: known(nknown) = [character(len=8) :: &
-        'local', 'lda', 'gea', 'pw91', 'pbe', 'corr', 'lr', 'slater', 'w', 'g']
+        'local', 'lda', 'gea', 'pw91', 'pbe', 'corr', 'lr', 'slater', 'w', 'g', &
+        'fxcg', 'vbar']
    character(len=*), parameter :: suffix(8) = [character(len=8) :: &
         'localx', 'LDAx', 'GEAx', 'PW91x', 'PBEx', 'corr', 'LR', 'Slater']
    integer, parameter :: nblk = 64   !< grid rows per DGEMM in nonlocal_kernel
@@ -73,9 +81,13 @@ contains
       integer,     allocatable :: shifts(:,:)
       real(dp) :: c_self, g_onsite
       integer  :: k, i, r0, r1, np, jv, jc, p
+      logical  :: need_pairs
 
       call parse_kernel_list(kernels, want)
-      if (any(want(1:9))) call require_bands(want(9))
+      need_pairs = any(want(1:9)) .or. want(11) .or. want(12)
+      if (need_pairs) call require_bands(want(9))
+      if ((want(11) .or. want(12)) .and. pair_type /= 'exciton') call bee_error( &
+         'run_kernels', 'kernels fxcG and vbar need pair_type = ''exciton''')
 
       call grid_setup(n1, n2, n3, a1, a2, a3, g)
       if (ionode) then
@@ -89,7 +101,7 @@ contains
                * g%dv**(5.0_dp/3.0_dp)
 
       np = nk*n_val*n_cond
-      if (any(want(1:9))) then
+      if (need_pairs) then
          ! psib(:,jv,k)    = valence band iv-n_val+jv        (jv = 1..n_val)
          ! psib(:,n_val+jc,k) = conduction band ic+jc-1      (jc = 1..n_cond)
          allocate(psib(g%nr, n_val+n_cond, nk))
@@ -178,6 +190,9 @@ contains
          f = f + g_onsite*c_self*pair_overlap(g, np, b)
          call write_kernel(suffix(8), f)
       end if
+
+      ! ------------------------------------- plane-wave kernels (q -> 0)
+      if (want(11) .or. want(12)) call gspace_kernels(g, np, b, want(11), want(12), f)
 
       ! --------------------------------------------- electron-electron W
       if (want(9)) then
@@ -292,7 +307,7 @@ contains
          end do
          if (.not. found) call bee_error('parse_kernel_list', &
             'unknown kernel "'//s(i0:i1)//'"; use local LDA GEA PW91 PBE '// &
-            'corr LR Slater W G')
+            'corr LR Slater W G fxcG vbar')
          i0 = i1 + 1
       end do
       if (.not. any(want)) call bee_error('parse_kernel_list', &
@@ -479,5 +494,175 @@ contains
       close(u)
       write(stdout,'(a)') ' written '//trim(g_output_file)
    end subroutine g_tensor
+
+   !> Plane-wave kernels at q -> 0 for exciton pairs (top of the module):
+   !> fxcG and vbar from fxcg_file (tools/fxc_to_bee.py). rho_p(G) =
+   !> dV sum_r conj(B(r,p)) exp(iG.r) on the grid (r split over ranks), and
+   !> rho_p(0) = i q0 . <c|r|v> from dipole_file (<v|r|c>, bohr, as written by
+   !> 'import'), q0 the optical q of the Yambo run. The columns of F are split
+   !> over ranks. Printed: sum_GG' |rho_p(G)| |f(G,G')| |rho_p(G')| over
+   !> |F(p,p)|, i.e. how much the terms of F(p,p) cancel (1 = not at all);
+   !> a large value makes F sensitive to small differences between these pair
+   !> densities and those of the run that produced f.
+   subroutine gspace_kernels(g, n, b, do_fxc, do_vbar, f)
+      use iso_fortran_env, only: int32
+      type(qe_grid), intent(in)  :: g
+      integer,       intent(in)  :: n
+      complex(dp),   intent(in)  :: b(g%nr, n)
+      logical,       intent(in)  :: do_fxc, do_vbar
+      complex(dp),   intent(out) :: f(n, n)    !< work: the kernel matrix
+      character(len=8) :: tag
+      character(len=16) :: cm
+      integer(int32) :: ng4, nq4
+      integer(int32), allocatable :: iq4(:), mill(:,:)
+      real(dp),    allocatable :: qcrys(:,:), qpg(:,:)
+      complex(dp), allocatable :: fm(:,:), y(:,:), e(:,:), d(:,:)
+      real(dp) :: q0(3), ph
+      integer  :: u, ios, ng, ig, r0, r1, ir, p, mmax(3)
+
+      open(newunit=u, file=fxcg_file, access='stream', form='unformatted', &
+           status='old', action='read', iostat=ios)
+      if (ios /= 0) call bee_error('gspace_kernels', 'cannot open fxcg_file '// &
+                                   trim(fxcg_file))
+      read(u, iostat=ios) tag
+      if (ios /= 0 .or. tag /= 'BEEFXC01') call bee_error('gspace_kernels', &
+         trim(fxcg_file)//' was not written by tools/fxc_to_bee.py')
+      read(u) ng4, nq4
+      ng = ng4
+      allocate(iq4(nq4), mill(3, ng), qcrys(3, nq4), qpg(ng, nq4))
+      read(u) iq4
+      read(u) mill
+      read(u) q0
+      read(u) qcrys
+      read(u) qpg
+      if (iq4(1) /= 1) call bee_error('gspace_kernels', 'the first q of '// &
+         trim(fxcg_file)//' must be iq = 1 (q -> 0): convert with --iq 1')
+      allocate(fm(ng, ng))
+      if (do_fxc) then
+         read(u, iostat=ios) fm
+         if (ios /= 0) call bee_error('gspace_kernels', trim(fxcg_file)// &
+                                      ' is shorter than its header says')
+      end if
+      close(u)
+      if (any(mill(:,1) /= 0)) call bee_error('gspace_kernels', &
+         'the first G of '//trim(fxcg_file)//' is not G = 0')
+      if (sum(q0**2) <= 0.0_dp) call bee_error('gspace_kernels', &
+         trim(fxcg_file)//' holds no optical q0')
+      mmax = maxval(abs(mill), dim=2)
+      if (any(2*mmax >= [g%n1, g%n2, g%n3])) then
+         write(cm,'(3i5)') 2*mmax + 1
+         call bee_error('gspace_kernels', 'the grid n1 n2 n3 is too coarse for'// &
+            ' the G vectors of '//trim(fxcg_file)//': use n_i >='//trim(cm))
+      end if
+      if (ionode) write(stdout,'(a,i0,a,3i4,a,3es12.4,a)') ' plane-wave kernels: ', &
+         ng, ' G vectors (max |m| =', mmax, '), q0 =', q0, ' bohr^-1'
+
+      ! ---- rho_p(G) = <c k|exp(iG.r)|v k>
+      call para_range(1, g%nr, r0, r1)
+      allocate(y(ng, n))
+      y = zero
+      if (r1 >= r0) then
+         allocate(e(r0:r1, ng))
+         do ig = 1, ng
+            do ir = r0, r1
+               ph = 2.0_dp*pi*dot_product(real(mill(:,ig), dp), g%frac(:,ir))
+               e(ir, ig) = cmplx(cos(ph), -sin(ph), dp)         ! exp(-iG.r)
+            end do
+         end do
+         call zgemm('T', 'N', ng, n, r1-r0+1, cmplx(g%dv, 0.0_dp, dp), e, &
+                    r1-r0+1, b(r0,1), g%nr, zero, y, ng)
+         deallocate(e)
+      end if
+      call para_sum(y)
+      y = conjg(y)
+      ! ---- G = 0: i q0 . <c|r|v>
+      allocate(d(3, n))
+      if (ionode) call pair_dipoles(d)
+      call para_bcast(d)
+      do p = 1, n
+         y(1, p) = zi*sum(q0*conjg(d(:,p)))
+      end do
+
+      if (do_fxc) call contract('fxcG')
+      if (do_vbar) then
+         fm = zero
+         do ig = 2, ng
+            fm(ig, ig) = 4.0_dp*pi/qpg(ig, 1)**2
+         end do
+         call contract('vbar')
+      end if
+
+   contains
+
+      !> F = (1/V) y^H fm y, columns split over ranks
+      subroutine contract(name)
+         character(len=*), intent(in) :: name
+         complex(dp), allocatable :: t(:,:)
+         real(dp),    allocatable :: ay(:,:), at(:,:), af(:,:), fabs(:)
+         integer :: c0, c1, nc, q
+         real(dp) :: rmax, fd
+         allocate(fabs(n))
+         f = zero; fabs = 0.0_dp
+         call para_range(1, n, c0, c1)
+         nc = c1 - c0 + 1
+         if (nc > 0) then
+            allocate(t(ng, nc), ay(ng, nc), at(ng, nc))
+            call zgemm('N', 'N', ng, nc, ng, (1.0_dp, 0.0_dp), fm, ng, y(1,c0), ng, &
+                       zero, t, ng)
+            call zgemm('C', 'N', n, nc, ng, cmplx(1.0_dp/g%volume, 0.0_dp, dp), y, ng, &
+                       t, ng, zero, f(1,c0), n)
+            allocate(af(ng, ng))
+            af = abs(fm)
+            ay = abs(y(:, c0:c1))
+            call dgemm('N', 'N', ng, nc, ng, 1.0_dp, af, ng, ay, ng, 0.0_dp, at, ng)
+            do q = c0, c1
+               fabs(q) = sum(ay(:, q-c0+1)*at(:, q-c0+1))/g%volume
+            end do
+         end if
+         call para_sum(f)
+         call para_sum(fabs)
+         if (ionode) then
+            rmax = 0.0_dp
+            do q = 1, n
+               fd = abs(f(q,q))
+               if (fd > 0.0_dp) rmax = max(rmax, fabs(q)/fd)
+            end do
+            write(stdout,'(a,es10.3,a,es10.3,a,es10.3)') ' '//name// &
+               ': max |F| =', maxval(abs(f)), ' Ha, cancellation sum|terms|/|F(p,p)|:'// &
+               ' all pairs', sum(fabs)/max(sum(abs([(f(q,q), q = 1, n)])), tiny(1.0_dp)), &
+               ', largest', rmax
+         end if
+         call write_kernel(name, f)
+      end subroutine contract
+
+      !> d(:,p) = <v k|r|c k> (bohr) of pair p from dipole_file: for each k,
+      !> n, m (nbnd_file bands) three lines "(re,im)" = <n|r|m>_x,y,z
+      subroutine pair_dipoles(d)
+         complex(dp), intent(out) :: d(:,:)
+         complex(dp), allocatable :: dk(:,:,:)
+         complex(dp) :: z
+         integer :: ud, k, nb, mb, j, jv, jc
+         allocate(dk(3, nbnd_file, nbnd_file))
+         ud = open_old(dipole_file)
+         do k = 1, nk
+            do nb = 1, nbnd_file
+               do mb = 1, nbnd_file
+                  do j = 1, 3
+                     read(ud, *, iostat=ios) z
+                     if (ios /= 0) call bee_error('gspace_kernels', trim(dipole_file)// &
+                        ' is shorter than nk x nbnd_file^2 x 3 lines')
+                     dk(j, mb, nb) = z
+                  end do
+               end do
+            end do
+            do jv = 1, n_val
+               do jc = 1, n_cond
+                  d(:, pair_index(k, jv, jc)) = dk(:, ic+jc-1, iv-n_val+jv)
+               end do
+            end do
+         end do
+         close(ud)
+      end subroutine pair_dipoles
+   end subroutine gspace_kernels
 
 end module bee_kernels

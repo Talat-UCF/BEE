@@ -21,7 +21,7 @@ module bee_input
                       g_bands, pwfn_file, psi_phase, n_g_max, psi_spin,    &
                       psi_normalize, dipole_file, dipole_kind, dipole_tol, &
                       qe_save_dir, k_mesh, k_shift, write_psi, write_dipole, &
-                      write_density, psi_format, kpoints_file
+                      write_density, psi_format, kpoints_file, fxcg_file
    namelist /casida/  kernel_file, corr_file, w_file, kernel_scale,       &
                       epsilon, x_corr, epsilon_ee, ee_spin_factor,         &
                       exciton_energy, weighting, herm_tol, write_vectors,  &
