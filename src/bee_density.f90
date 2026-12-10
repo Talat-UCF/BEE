@@ -27,7 +27,7 @@ contains
       type(qe_grid) :: g
       real(dp),    allocatable :: wk(:), rho(:), grad(:), lap(:), rho_nl(:,:)
       complex(dp), allocatable :: psi(:,:,:)
-      integer :: u, ir, jr, i
+      integer :: u, ir, jr, i, r0, r1
 
       call grid_setup(n1, n2, n3, a1, a2, a3, g)
       allocate(wk(nk), psi(g%nr, n_occ, nk), rho(g%nr), grad(g%nr), lap(g%nr))
@@ -50,7 +50,10 @@ contains
 
       if (write_nonloc) then
          allocate(rho_nl(g%nr, g%nr))
-         call density_nonlocal(g, psi, wk, rho_nl)
+         rho_nl = 0.0_dp
+         call para_range(1, g%nr, r0, r1)
+         call density_nonlocal(g, n_occ, nk, psi, wk, r0, r1, rho_nl(:, r0:r1))
+         call para_sum(rho_nl)
          if (ionode) then
             u = open_new(density_nonloc_file)
             do ir = 1, g%nr
@@ -125,27 +128,36 @@ contains
       end function at
    end subroutine density_derivatives
 
-   !> n_nl(r',r) = |gamma(r,r')|^2, columns r split over ranks.
-   subroutine density_nonlocal(g, psi, wk, rho_nl)
+   !> Columns c0..c1 of n_nl(r',r) = |gamma(r,r')|^2 (r = c0..c1, all r'),
+   !> gamma(r',r) = sum_k w(k) sum_v psi(r',v,k) psi*(r,v,k), one ZGEMM per
+   !> k-point. Each rank asks for its own columns (para_range), so the full
+   !> nr x nr matrix is never stored and no copy of psi is made.
+   subroutine density_nonlocal(g, nb, nkp, psi, wk, c0, c1, rho_nl)
       type(qe_grid), intent(in)  :: g
-      complex(dp),   intent(in)  :: psi(:,:,:)
-      real(dp),      intent(in)  :: wk(:)
-      real(dp),      intent(out) :: rho_nl(g%nr, g%nr)
-      complex(dp), allocatable :: phi(:,:), gam(:,:)
-      integer :: nb, ik, r0, r1
-      nb = size(psi,2)
-      allocate(phi(g%nr, nb*size(psi,3)))
-      do ik = 1, size(psi,3)
-         phi(:, (ik-1)*nb+1:ik*nb) = sqrt(wk(ik))*psi(:,:,ik)
+      integer,       intent(in)  :: nb, nkp, c0, c1
+      complex(dp),   intent(in)  :: psi(g%nr, nb, nkp)
+      real(dp),      intent(in)  :: wk(nkp)
+      real(dp),      intent(out) :: rho_nl(g%nr, c0:c1)
+      complex(dp), allocatable :: gam(:,:)
+      integer :: ik
+      interface
+         subroutine zgemm(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
+            import :: dp
+            character, intent(in) :: ta, tb
+            integer, intent(in) :: m, n, k, lda, ldb, ldc
+            complex(dp), intent(in) :: alpha, beta, a(lda,*), b(ldb,*)
+            complex(dp), intent(inout) :: c(ldc,*)
+         end subroutine zgemm
+      end interface
+      if (c1 < c0) return
+      allocate(gam(g%nr, c0:c1))
+      gam = (0.0_dp, 0.0_dp)
+      do ik = 1, nkp
+         call zgemm('N', 'C', g%nr, c1-c0+1, nb, cmplx(wk(ik), 0.0_dp, dp), &
+                    psi(1,1,ik), g%nr, psi(c0,1,ik), g%nr, &
+                    (1.0_dp, 0.0_dp), gam, g%nr)
       end do
-      call para_range(1, g%nr, r0, r1)
-      rho_nl = 0.0_dp
-      if (r1 >= r0) then
-         allocate(gam(g%nr, r0:r1))
-         gam = matmul(phi, conjg(transpose(phi(r0:r1,:))))
-         rho_nl(:, r0:r1) = real(gam)**2 + aimag(gam)**2
-      end if
-      call para_sum(rho_nl)
+      rho_nl = real(gam)**2 + aimag(gam)**2
    end subroutine density_nonlocal
 
 end module bee_density

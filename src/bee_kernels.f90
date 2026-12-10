@@ -46,9 +46,10 @@ contains
       logical :: want(nknown)
       complex(dp), allocatable :: psi2(:,:,:), psi_occ(:,:,:), b(:,:), f(:,:)
       real(dp),    allocatable :: rho(:), grad(:), lap(:), rho_nl(:,:), wk(:)
+      real(dp),    allocatable :: nl_all(:,:)
       integer,     allocatable :: shifts(:,:)
       real(dp) :: c_self, g_onsite
-      integer  :: k, i
+      integer  :: k, i, r0, r1
 
       call parse_kernel_list(kernels, want)
       if (any(want(1:9))) call require_bands()
@@ -94,14 +95,21 @@ contains
             call read_density(density_file, g, rho, grad, lap)
          end if
       end if
+      ! n_nl(r',r): each rank keeps only the columns r of its own rows in
+      ! nonlocal_kernel (same para_range)
       if (want(8)) then
-         allocate(rho_nl(g%nr, g%nr))
+         call para_range(1, g%nr, r0, r1)
+         allocate(rho_nl(g%nr, r0:r1))
          if (density_source == 'psi') then
-            call density_nonlocal(g, psi_occ, wk, rho_nl)
+            call density_nonlocal(g, n_occ, nk, psi_occ, wk, r0, r1, rho_nl)
          else
-            call read_density_nonloc(density_nonloc_file, g, rho_nl)
+            allocate(nl_all(g%nr, g%nr))
+            call read_density_nonloc(density_nonloc_file, g, nl_all)
+            rho_nl = nl_all(:, r0:r1)
+            deallocate(nl_all)
          end if
       end if
+      if (allocated(psi_occ)) deallocate(psi_occ)
 
       ! ---------------------------------------------------- local kernels
       do k = 1, 6
@@ -250,6 +258,7 @@ contains
    !>   kind = 'lr'    : g = -alpha_lr/(4 pi)
    !>   kind = 'slater': g = -n_nl/(2 n n')  (legacy: -2 n_nl/(n n'))
    !> With minimum_image the nearest image of r' is used instead.
+   !> rho_nl holds the columns r0..r1 of n_nl(r',r) of this rank.
    subroutine nonlocal_kernel(g, b, kind, shifts, f, rho, rho_nl)
       type(qe_grid),     intent(in)  :: g
       complex(dp),       intent(in)  :: b(:,:)
@@ -270,7 +279,7 @@ contains
             if (kind == 'lr') then
                gfac = -alpha_lr/(4.0_dp*pi)
             else if (rho(ir) > n_min .and. rho(jr) > n_min) then
-               gfac = csl*rho_nl(jr, ir)/(rho(ir)*rho(jr))
+               gfac = csl*rho_nl(jr, ir-r0+1)/(rho(ir)*rho(jr))
             else
                gfac = 0.0_dp
             end if
