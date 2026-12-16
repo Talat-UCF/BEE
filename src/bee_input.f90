@@ -18,7 +18,9 @@ module bee_input
                       iv, ic, a1, a2, a3, n_min, alpha_lr, minimum_image,  &
                       image_shells, density_source, n_occ, write_nonloc,   &
                       g_bands, pwfn_file, psi_phase, n_g_max, psi_spin,    &
-                      psi_normalize, dipole_file, dipole_kind, dipole_tol
+                      psi_normalize, dipole_file, dipole_kind, dipole_tol, &
+                      qe_save_dir, k_mesh, k_shift, write_psi, write_dipole, &
+                      write_density, psi_format, kpoints_file
    namelist /casida/  kernel_file, corr_file, w_file, kernel_scale,       &
                       epsilon, x_corr, epsilon_ee, ee_spin_factor,         &
                       exciton_energy, weighting, herm_tol, write_vectors,  &
@@ -157,6 +159,7 @@ contains
          call keyword(pair_type, 'pair_type', [character(8) :: 'trion', 'exciton'])
          call keyword(xc_form, 'xc_form', [character(8) :: 'standard', 'legacy'])
          call keyword(density_source, 'density_source', [character(8) :: 'file', 'psi'])
+         call keyword(psi_format, 'psi_format', [character(8) :: 'text', 'binary'])
          call require(n1 > 0 .and. n2 > 0 .and. n3 > 0, &
                       '&kernel n1, n2, n3 must be > 0')
          call require(abs(a1(1))+abs(a1(2))+abs(a1(3)) > 0.0_dp .and. &
@@ -187,7 +190,24 @@ contains
             if (nbnd_file == 0) nbnd_file = max(iv, ic, g_bands(2))
             call require(nbnd_file >= g_bands(2), 'nbnd_file < g_bands(2)')
          end if
+      case ('import')
+         call keyword(psi_phase, 'psi_phase', &
+              [character(8) :: 'bloch', 'periodic', 'legacy'])
+         call keyword(dipole_kind, 'dipole_kind', &
+              [character(8) :: 'position', 'momentum', 'nabla', 'legacy'])
+         call keyword(psi_format, 'psi_format', [character(8) :: 'text', 'binary'])
+         call require(n1 >= 0 .and. n2 >= 0 .and. n3 >= 0, 'n1, n2, n3 must be >= 0')
+         call require(n_g_max >= 0 .and. nbnd_file >= 0, &
+                      'n_g_max and nbnd_file must be >= 0')
+         call require(psi_spin == 1 .or. psi_spin == 2, 'psi_spin must be 1 or 2')
+         call require(dipole_tol >= 0.0_dp, 'dipole_tol must be >= 0')
+         call require(all(k_mesh >= 0), 'k_mesh must be >= 0')
+         call require(all(k_shift == 0 .or. k_shift == 1), 'k_shift must be 0 or 1')
+      case ('kmesh')
+         call require(all(k_mesh > 0), '&kernel k_mesh (three integers > 0) must be set')
+         call require(all(k_shift == 0 .or. k_shift == 1), 'k_shift must be 0 or 1')
       case ('psi')
+         call keyword(psi_format, 'psi_format', [character(8) :: 'text', 'binary'])
          call keyword(psi_phase, 'psi_phase', &
               [character(8) :: 'bloch', 'periodic', 'legacy'])
          call require(n1 > 0 .and. n2 > 0 .and. n3 > 0, &
@@ -289,7 +309,7 @@ contains
       select case (calculation)
       case ('kernel', 'density')
          write(stdout, nml=system); write(stdout, nml=kernel)
-      case ('psi', 'dipole')
+      case ('psi', 'dipole', 'import', 'kmesh')
          write(stdout, nml=kernel)
       case ('exciton', 'trion')
          write(stdout, nml=system); write(stdout, nml=casida)

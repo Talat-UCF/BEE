@@ -1,0 +1,24 @@
+! BEE input: read the Quantum ESPRESSO save directory (default route).
+! Writes, in one run, everything the later steps need: psi_grid.dat,
+! dipole_matrix.dat, density.dat, weight.dat, kpoints.dat,
+! band_energies.dat and energy (band ic). At the end it prints nk, a1,
+! a2, a3, n1, n2, n3 for the inputs of the next steps.
+!
+! QE: the k-points must be the full uniform mesh with equal weights, so
+! run the nscf with nosym = .true. and noinv = .true. in &SYSTEM.
+! calculation = 'kmesh' (k_mesh = 24, 24, 1) writes the K_POINTS card.
+! If prefix.save holds wfcN.hdf5 files, build BEE with "make HDF5=yes".
+&control
+  calculation = 'import'
+/
+&kernel
+  qe_save_dir = './tmp/MoS2.save'    ! outdir/prefix.save of the pw.x run
+  ! k_mesh = 24, 24, 1               ! needed only for an explicit k-list
+  n1 = 10, n2 = 10, n3 = 50          ! grid along a1, a2, a3 (0 = FFT grid)
+  nbnd_file = 10                     ! bands 1..10 per k-point (0 = all)
+  iv = 9, ic = 10                    ! energy = eps_ic(k) in Hartree
+  psi_format = 'binary'              ! 'text' = one "(re,im)" per line
+  psi_phase  = 'bloch'
+  dipole_kind = 'position'
+  ! write_psi = .true., write_dipole = .true., write_density = .true.
+/

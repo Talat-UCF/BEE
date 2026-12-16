@@ -5,6 +5,9 @@
 * A Fortran 2008 compiler: Intel `ifx` (oneAPI 2024 or newer) or GNU `gfortran` 9 or newer
 * LAPACK (Intel MKL, OpenBLAS or reference LAPACK/BLAS)
 * MPI (optional): Intel MPI 2021 or Open MPI / MPICH
+* HDF5 1.10 or newer (optional): only to read QE save directories written
+  by a QE built with HDF5 (files `wfcN.hdf5`). BEE uses the HDF5 C library
+  only, so any HDF5 installation works with ifx or gfortran.
 * GNU make
 
 ## 1. Intel compilers and Intel MPI (recommended on the cluster)
@@ -50,6 +53,23 @@ To use another LAPACK, for example OpenBLAS:
 | `FC`       | any compiler        | chosen from `COMPILER` and `MPI` |
 | `FFLAGS`   | any flags           | chosen from `COMPILER` and `BUILD` |
 | `LAPACK`   | link line           | `-qmkl=sequential` (intel), `-llapack -lblas` (gnu) |
+| `HDF5`     | `yes`, `no`         | `no` |
+| `HDF5_LIBS`| link line for HDF5  | `-lhdf5` |
+| `RUN`      | launcher for `make check` | none (e.g. `RUN="mpirun -np 2"`) |
+
+### HDF5 (QE save directories with `wfcN.hdf5`)
+
+If `ls outdir/prefix.save` shows `wfc1.hdf5`, build BEE with HDF5:
+
+    module load hdf5                  # name differs per cluster; see "module avail hdf5"
+    make HDF5=yes HDF5_LIBS="-L$HDF5_DIR/lib -lhdf5"
+    make HDF5=yes HDF5_LIBS="-L$HDF5_DIR/lib -lhdf5" check
+
+On Debian/Ubuntu: `sudo apt install libhdf5-dev` and
+`make HDF5=yes HDF5_LIBS=-lhdf5_serial`. At run time the library must be
+found: add its directory to `LD_LIBRARY_PATH` if `bee.x` reports a missing
+`libhdf5.so`. With `HDF5=yes`, `make check` also runs the import test on
+`tests/si/si.save`.
 
 ## 4. Running
 
@@ -62,8 +82,9 @@ are looked up relative to the directory where `bee.x` runs.
 What is parallel (MPI): the grid sums of `density` and `kernel`, the
 Matsubara and real frequency loops of `dmft` and `fxc`, and the k-points of
 `tddft` and `qed_tddft`. The `exciton` and `trion` steps diagonalise an
-nk x nk matrix, and `psi` and `dipole` read the QE file; these run in serial
-(even under `mpirun`, only rank 0 works and writes).
+nk x nk matrix, and `import`, `psi` and `dipole` read the QE files; these
+run in serial (even under `mpirun`, only rank 0 works and writes; the
+density part of `import` is parallel).
 
 Example SLURM script:
 

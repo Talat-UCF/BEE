@@ -1,7 +1,13 @@
 ! BEE input: wavefunctions on the real-space grid from Quantum ESPRESSO.
 ! First run the SCF with the CASINO writer switched on:
 !    mpirun pw.x -pw2casino < scf.in > scf.out
-! (k-point mesh, not K_POINTS gamma). It writes <outdir>/<prefix>.pwfn.data.
+! (k-point mesh, not K_POINTS gamma). It writes <outdir>/<prefix>.pwfn.data
+! only if <outdir>/pw2casino.dat contains
+!    &inputpp
+!      blip_convert = .false.
+!    /
+! (otherwise QE writes the binary blip file bwfn.data.b1, which BEE cannot
+! read). The default route is calculation = 'import' (examples/import).
 &control
   calculation = 'psi'
 /

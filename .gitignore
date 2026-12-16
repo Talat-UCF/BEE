@@ -91,6 +91,12 @@ examples/kernel/*.dat
 examples/psi/*.dat
 examples/dipole/*.dat
 examples/qed_tddft/*.dat
+examples/import/*.dat
+examples/import/energy
+examples/import/kpoints_card.txt
+# ---- outputs written by make check in tests/ (keep inputs and si.save)
+tests/*/*.dat
+tests/*/energy
 # ---- LaTeX
 docs/*.aux
 docs/*.log

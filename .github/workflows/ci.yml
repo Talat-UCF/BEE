@@ -31,7 +31,7 @@ jobs:
           # Retry: runners sometimes miss the Ubuntu package lists.
           for i in 1 2 3; do
             sudo apt-get update && \
-            sudo apt-get install -y gfortran-${{ matrix.version }} liblapack-dev libopenmpi-dev openmpi-bin && \
+            sudo apt-get install -y gfortran-${{ matrix.version }} liblapack-dev libopenmpi-dev openmpi-bin libhdf5-dev && \
             exit 0
             echo "apt-get failed (attempt $i), retrying in 30 s"; sleep 30
           done
@@ -46,7 +46,7 @@ jobs:
             | sudo tee /etc/apt/sources.list.d/oneAPI.list
           for i in 1 2 3; do
             sudo apt-get update && \
-            sudo apt-get install -y intel-oneapi-compiler-fortran intel-oneapi-mkl-devel intel-oneapi-mpi-devel && \
+            sudo apt-get install -y intel-oneapi-compiler-fortran intel-oneapi-mkl-devel intel-oneapi-mpi-devel libhdf5-dev && \
             exit 0
             echo "apt-get failed (attempt $i), retrying in 30 s"; sleep 30
           done
@@ -64,8 +64,9 @@ jobs:
             FC_ARG="FC=gfortran-${{ matrix.version }}"
           fi
           if [ "${{ matrix.mpi }}" = "yes" ]; then RUN="mpirun -np 2"; else RUN=""; fi
-          make COMPILER=${{ matrix.compiler }} MPI=${{ matrix.mpi }} BUILD=${{ matrix.build }} $FC_ARG
-          make COMPILER=${{ matrix.compiler }} MPI=${{ matrix.mpi }} BUILD=${{ matrix.build }} $FC_ARG RUN="$RUN" check
+          H5="HDF5=yes HDF5_LIBS=-lhdf5_serial"     # Ubuntu's HDF5 C library
+          make COMPILER=${{ matrix.compiler }} MPI=${{ matrix.mpi }} BUILD=${{ matrix.build }} $H5 $FC_ARG
+          make COMPILER=${{ matrix.compiler }} MPI=${{ matrix.mpi }} BUILD=${{ matrix.build }} $H5 $FC_ARG RUN="$RUN" check
 
   # The branch ruleset requires a check called "build-and-test".
   # This job passes only if every build above passed.
