@@ -1,0 +1,13 @@
+! Regression test (make check with HDF5=yes): import of the irreducible
+! k-points of bulk Si (scf_ibz.in: same as scf.in, with symmetry; 48
+! operations, 24 with fractional translations), unfolded by BEE to the
+! full 4x4x4 mesh and compared with the nosym run in tests/si.
+&control
+  calculation = 'import'
+/
+&kernel
+  qe_save_dir = '../si_ibz.save'
+  n1 = 15, n2 = 15, n3 = 15          ! grid of the nosym run (QE used 16 here)
+  iv = 4, ic = 5
+  psi_format = 'binary'
+/

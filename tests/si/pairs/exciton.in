@@ -1,0 +1,14 @@
+! Regression test: excitons and epsilon(omega) of the pairs of kernel.in
+! (see there). epsilon = 12 screens the LR kernel as in bulk Si.
+&control
+  calculation = 'exciton'
+/
+&system
+  nk = 64, ik_ref = 1, weight_file = '../weight.dat'
+/
+&casida
+  kernel_file = 'F_kq_LR.dat', epsilon = 12.0
+  pair_file = 'pairs.dat', band_energy_file = '../band_energies.dat'
+  dipole_file = '../dipole_matrix.dat', write_epsilon = .true.
+  broadening = 0.1, omega_min = 0.0, omega_step = 0.05, n_omega = 301
+/

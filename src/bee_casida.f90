@@ -16,11 +16,23 @@
 !> triangle and therefore solves a different problem.
 !> Eigenvalues are written relative to E(k_ref) (eV): negative values are
 !> bound states.
+!>
+!> Several bands (pair_file set; written by the kernel run, n_val, n_cond):
+!> the basis is the list of pairs p = (k, v, c) of pair_file, with
+!>   E(p) = eps_c(k) - eps_v(k) + scissor     exciton
+!>        = eps_c(k) + scissor + E_exc        trion
+!> from band_energy_file (eV, one line per k-point, all bands), w(p) =
+!> w(k), and E(k_ref) = E of the pair (k_ref, iv, ic).
+!> write_epsilon (exciton): with Y_S the eigenvectors (sum_p |Y_S|^2 = 1),
+!>   t_S = sum_p Y_S(p) sqrt(w(p)) <v k|r_j|c k>   (dipole_file, bohr)
+!>   eps_j(w) = 1 - (4 pi/V) sum_S |t_S|^2 [1/(w - E_S + i d) - 1/(w + E_S + i d)]
+!> (V cell volume, d = broadening; QE weights sum to 2, so both spins are
+!> included). epsilon_ip_0 is the same with Y_S = 1 on one pair (no kernel).
 module bee_casida
    use bee_kinds
    use bee_variables
    use bee_parallel, only: ionode, bee_error
-   use bee_io,       only: open_new, read_kmatrix
+   use bee_io,       only: open_new, open_old, read_kmatrix
    use bee_qe,       only: read_energies, read_weights
    implicit none
    private
@@ -53,37 +65,56 @@ contains
 
    subroutine run_casida(with_trion)
       logical, intent(in) :: with_trion
-      real(dp),    allocatable :: e(:), ev_e(:), wk(:), ev(:), evi(:)
+      real(dp),    allocatable :: e(:), ev_e(:), wk(:), ev(:), evi(:), wp(:)
       complex(dp), allocatable :: h(:,:), kt(:,:), kmat(:,:), x(:,:)
+      integer,     allocatable :: pk(:), pv(:), pc(:)
       character(len=16) :: scheme
-      real(dp) :: dev, eref
-      integer  :: i, u
+      real(dp) :: dev, eref, vol
+      integer  :: i, u, n, pref, nbh
 
-      allocate(e(nk), wk(nk), ev(nk), evi(nk), h(nk,nk), kt(nk,nk), kmat(nk,nk))
-      call read_energies(energy_file, nk, energy_unit, e)
-      if (.not. with_trion .and. len_trim(energy_v_file) > 0) then
-         allocate(ev_e(nk))
-         call read_energies(energy_v_file, nk, energy_unit, ev_e)
-         e = e - ev_e
-      end if
-      eref = e(ik_ref)
-      if (with_trion) e = e + exciton_energy/hartree_ev
+      allocate(wk(nk))
       call read_weights(weight_file, nk, wk)
       if (any(wk <= 0.0_dp)) call bee_error('run_casida', &
           'all k-point weights must be > 0')
+      if (len_trim(pair_file) > 0) then
+         ! ---- several bands: pairs (k, v, c) of pair_file
+         call read_pairs(with_trion, pk, pv, pc, pref, nbh, vol)
+         n = size(pk)
+         allocate(e(n))
+         call pair_energies(with_trion, pk, pv, pc, e)
+         wp = wk(pk)
+         if (ionode) write(stdout,'(a,i0,a)') ' pairs: ', n, ' from '// &
+            trim(pair_file)//', energies from '//trim(band_energy_file)
+      else
+         ! ---- one pair per k-point
+         n = nk
+         pref = ik_ref
+         allocate(e(n))
+         call read_energies(energy_file, nk, energy_unit, e)
+         if (.not. with_trion .and. len_trim(energy_v_file) > 0) then
+            allocate(ev_e(nk))
+            call read_energies(energy_v_file, nk, energy_unit, ev_e)
+            e = e - ev_e
+         end if
+         e = e + scissor/hartree_ev
+         wp = wk
+      end if
+      eref = e(pref)
+      if (with_trion) e = e + exciton_energy/hartree_ev
+      allocate(ev(n), evi(n), h(n,n), kt(n,n), kmat(n,n))
 
       ! ---- total kernel K (without weights)
       kt = zero
       if (len_trim(kernel_file) > 0 .and. kernel_scale /= 0.0_dp) then
-         call read_kmatrix(kernel_file, nk, kmat)
+         call read_kmatrix(kernel_file, n, kmat)
          kt = kt + (kernel_scale/epsilon)*kmat
       end if
       if (len_trim(corr_file) > 0 .and. x_corr /= 0.0_dp) then
-         call read_kmatrix(corr_file, nk, kmat)
+         call read_kmatrix(corr_file, n, kmat)
          kt = kt + x_corr*kmat
       end if
       if (with_trion) then
-         call read_kmatrix(w_file, nk, kmat)
+         call read_kmatrix(w_file, n, kmat)
          kt = kt + (ee_spin_factor/epsilon_ee)*kmat
       end if
       deallocate(kmat)
@@ -106,27 +137,27 @@ contains
             ' to reproduce old results.'
       end if
 
-      allocate(x(nk,nk))
+      allocate(x(n,n))
       evi = 0.0_dp
       select case (scheme)
       case ('legacy')
-         h = kt*spread(wk, 1, nk)
+         h = kt*spread(wp, 1, n)
          call add_diagonal(h, e)
          call diag_hermitian(h, ev)
          x = h
       case ('symmetric')
-         h = kt*spread(sqrt(wk), 1, nk)*spread(sqrt(wk), 2, nk)
+         h = kt*spread(sqrt(wp), 1, n)*spread(sqrt(wp), 2, n)
          h = 0.5_dp*(h + conjg(transpose(h)))
          call add_diagonal(h, e)
          call diag_hermitian(h, ev)
          x = h
       case ('general')
-         h = kt*spread(wk, 1, nk)
+         h = kt*spread(wp, 1, n)
          call add_diagonal(h, e)
          call diag_general(h, ev, evi, x)
          ! X = sqrt(w) A, normalised: sum_k |X(k)|^2 = 1
-         do i = 1, nk
-            x(:,i) = sqrt(wk)*x(:,i)
+         do i = 1, n
+            x(:,i) = sqrt(wp)*x(:,i)
             x(:,i) = x(:,i)/sqrt(sum(abs(x(:,i))**2))
          end do
          if (ionode .and. maxval(abs(evi)) > 1.0e-10_dp) write(stdout, &
@@ -136,7 +167,7 @@ contains
 
       if (.not. ionode) return
       u = open_new('Eq0')
-      do i = 1, nk
+      do i = 1, n
          if (scheme == 'general') then
             write(u,'(i8,2es26.15e3)') i, hartree_ev*(ev(i) - eref), hartree_ev*evi(i)
          else
@@ -145,12 +176,13 @@ contains
       end do
       close(u)
       write(stdout,'(a)') ' lowest states (eV, relative to E(k_ref)):'
-      do i = 1, min(nk, 10)
+      do i = 1, min(n, 10)
          write(stdout,'(i8,f16.8)') i, hartree_ev*(ev(i) - eref)
       end do
 
       if (write_vectors) call write_eigenvectors(x)
-      if (spectra) call write_spectra(hartree_ev*ev, x, wk)
+      if (spectra) call write_spectra(hartree_ev*ev, x, wp)
+      if (write_epsilon) call write_eps(ev, x, wp, pk, pv, pc, nbh, vol, e)
    end subroutine run_casida
 
    subroutine add_diagonal(h, e)
@@ -215,6 +247,154 @@ contains
       end do
       evr = real(w(idx)); evi = aimag(w(idx)); vr = vtmp(:, idx)
    end subroutine diag_general
+
+   !> Read pair_file (written by the kernel run): the pairs (k, v, c), the
+   !> index of the pair (k_ref, iv, ic), nbnd_file and the cell volume.
+   subroutine read_pairs(with_trion, pk, pv, pc, pref, nbh, vol)
+      logical,              intent(in)  :: with_trion
+      integer, allocatable, intent(out) :: pk(:), pv(:), pc(:)
+      integer,              intent(out) :: pref, nbh
+      real(dp),             intent(out) :: vol
+      character(len=16) :: ptype
+      integer :: u, ios, np, nkh, nvh, nch, ivh, ich, p, i
+      u = open_old(pair_file)
+      read(u, *, iostat=ios)
+      read(u, *, iostat=ios) np, nkh, nvh, nch, ivh, ich, nbh, vol, ptype
+      if (ios /= 0) call bee_error('read_pairs', 'cannot read the header of '// &
+                                   trim(pair_file))
+      if (nkh /= nk) call bee_error('read_pairs', trim(pair_file)// &
+                                    ' was written for another nk')
+      if (with_trion .neqv. (trim(ptype) == 'trion')) call bee_error('read_pairs', &
+         trim(pair_file)//' holds '//trim(ptype)//' pairs: run the kernel'// &
+         ' step with the pair_type of this calculation')
+      allocate(pk(np), pv(np), pc(np))
+      do i = 1, np
+         read(u, *, iostat=ios) p, pk(i), pv(i), pc(i)
+         if (ios /= 0 .or. p /= i) call bee_error('read_pairs', &
+            'bad pair list in '//trim(pair_file))
+      end do
+      close(u)
+      pref = 0
+      do i = 1, np
+         if (pk(i) == ik_ref .and. pv(i) == ivh .and. pc(i) == ich) pref = i
+      end do
+      if (pref == 0) call bee_error('read_pairs', 'the pair (ik_ref, iv, ic)'// &
+                                    ' is not in '//trim(pair_file))
+   end subroutine read_pairs
+
+   !> E(p) in Hartree from band_energy_file (eV, one line per k-point,
+   !> all bands): eps_c - eps_v + scissor (exciton) or eps_c + scissor
+   !> (trion; the hole is the fixed state (iv, k_ref)).
+   subroutine pair_energies(with_trion, pk, pv, pc, e)
+      logical,  intent(in)  :: with_trion
+      integer,  intent(in)  :: pk(:), pv(:), pc(:)
+      real(dp), intent(out) :: e(:)
+      real(dp), allocatable :: eb(:,:)
+      character(len=10000) :: line
+      integer :: u, ios, nb, ik, i
+      u = open_old(band_energy_file)
+      read(u, '(a)', iostat=ios) line
+      nb = 0
+      do                                    ! count the numbers on line 1
+         read(line, *, iostat=ios) (e(1), i = 1, nb + 1)
+         if (ios /= 0) exit
+         nb = nb + 1
+         if (nb > 2000) exit
+      end do
+      if (nb < maxval(pc)) call bee_error('pair_energies', trim(band_energy_file)// &
+         ' has fewer bands than the pairs need')
+      rewind(u)
+      allocate(eb(nb, nk))
+      do ik = 1, nk
+         read(u, *, iostat=ios) eb(:,ik)
+         if (ios /= 0) call bee_error('pair_energies', trim(band_energy_file)// &
+                                      ' has fewer than nk lines')
+      end do
+      close(u)
+      do i = 1, size(pk)
+         if (with_trion) then
+            e(i) = eb(pc(i), pk(i)) + scissor
+         else
+            e(i) = eb(pc(i), pk(i)) - eb(pv(i), pk(i)) + scissor
+         end if
+      end do
+      e = e/hartree_ev
+   end subroutine pair_energies
+
+   !> epsilon_0 and epsilon_ip_0: omega (eV), Im eps_x, Im eps_y, Im eps_z,
+   !> Re eps_x, Re eps_y, Re eps_z (formula at the top of this module).
+   subroutine write_eps(ev, x, wp, pk, pv, pc, nbh, vol, ep)
+      real(dp),    intent(in) :: ev(:), wp(:), vol, ep(:)
+      complex(dp), intent(in) :: x(:,:)
+      integer,     intent(in) :: pk(:), pv(:), pc(:), nbh
+      complex(dp), allocatable :: dk(:,:,:), d(:,:), t(:,:)
+      real(dp),    allocatable :: f(:,:), fip(:,:)
+      complex(dp) :: z
+      integer :: u, ios, ik, n1b, m1b, j, p, n
+      if (.not. ionode) return
+      n = size(pk)
+      ! <v k|r|c k> for every pair; file: for k, n, m, j one "(re,im)" line
+      allocate(dk(3, nbh, nbh), d(3, n))
+      u = open_old(dipole_file)
+      p = 1
+      do ik = 1, nk
+         do n1b = 1, nbh
+            do m1b = 1, nbh
+               do j = 1, 3
+                  read(u, *, iostat=ios) z
+                  if (ios /= 0) call bee_error('write_eps', trim(dipole_file)// &
+                     ' is shorter than nk x nbnd_file^2 x 3 lines')
+                  dk(j, m1b, n1b) = z
+               end do
+            end do
+         end do
+         do while (p <= n)
+            if (pk(p) /= ik) exit
+            d(:,p) = dk(:, pc(p), pv(p))
+            p = p + 1
+         end do
+      end do
+      close(u)
+      if (p <= n) call bee_error('write_eps', 'pairs of '//trim(pair_file)// &
+                                 ' are not in k order')
+      ! oscillator strengths |t_S,j|^2 with and without the kernel
+      do p = 1, n
+         d(:,p) = sqrt(wp(p))*d(:,p)
+      end do
+      t = matmul(d, x)
+      f = abs(t)**2
+      fip = abs(d)**2
+      call eps_file('epsilon_0', ev, f)
+      call eps_file('epsilon_ip_0', ep, fip)
+      write(stdout,'(a,f14.4,a)') ' written epsilon_0 and epsilon_ip_0 '// &
+         '(cell volume', vol, ' bohr^3)'
+   contains
+      subroutine eps_file(fname, es, fs)
+         character(len=*), intent(in) :: fname
+         real(dp),         intent(in) :: es(:), fs(:,:)
+         real(dp) :: w, dl, im(3), re(3), a, b
+         integer  :: uo, i, s, jj
+         dl = broadening/hartree_ev
+         uo = open_new(fname)
+         write(uo,'(a)') '# omega (eV)   Im eps_x   Im eps_y   Im eps_z'// &
+                         '   Re eps_x   Re eps_y   Re eps_z'
+         do i = 0, n_omega - 1
+            w = (omega_min + omega_step*i)/hartree_ev
+            im = 0.0_dp; re = 1.0_dp
+            do s = 1, size(es)
+               a = es(s) - w; b = es(s) + w
+               do jj = 1, 3
+                  im(jj) = im(jj) + (4.0_dp*pi/vol)*fs(jj,s)* &
+                           (dl/(a**2 + dl**2) - dl/(b**2 + dl**2))
+                  re(jj) = re(jj) + (4.0_dp*pi/vol)*fs(jj,s)* &
+                           (a/(a**2 + dl**2) + b/(b**2 + dl**2))
+               end do
+            end do
+            write(uo,'(7es18.8e3)') hartree_ev*w, im, re
+         end do
+         close(uo)
+      end subroutine eps_file
+   end subroutine write_eps
 
    !> 'vectors': lines "k lambda (re,im)" = X(k, lambda), the amplitude of
    !> pair k in state lambda, normalised as sum_k |X(k,lambda)|^2 = 1.
