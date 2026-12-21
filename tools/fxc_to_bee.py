@@ -148,7 +148,11 @@ def main():
         qcrys.astype('<f8').tofile(o)                    # (nq,3) -> qcrys(3,nq)
         qpg[keep].astype('<f8').tofile(o)                # (nq,ng) -> qpg(ng,nq)
         for j in keep:
-            f = np.asarray(fx[j][0], np.complex128)      # (ng, ng): f[G, G'] (static)
+            # Yambo's vertices are the complex conjugates of BEE's rho_p(G) =
+            # <c k|exp(iG.r)|v k>, so BEE needs f^T (= f^* for a Hermitian f).
+            # Without it, f(G,G') is applied as f(-G,-G'): no effect with
+            # inversion symmetry (Si), wrong without it (WS2: 1s not bound)
+            f = np.asarray(fx[j][0], np.complex128).T    # (ng, ng): f[G, G'] (static)
             herm = np.abs(f - f.conj().T).max() / np.abs(f).max()
             print(f'iq = {iqs[j]}: max |f - f^H|/max |f| = {herm:.1e}, '
                   f'alpha = -fxc_00 qpg_0^2 = {-f[0, 0].real * qpg[j, 0] ** 2:.5f}')
