@@ -16,7 +16,8 @@
 !>  TDDFT interaction tensor:          G
 !>     G(l,m,a,b,k,p) = dV sum_r psi*_lk(r) psi_mk(r) psi_ap(r) psi*_bp(r)
 !>  plane-wave kernels (exciton pairs, q -> 0; fxcg_file):  fxcG, vbar
-!>     F(p,q) = (1/V) sum_GG' rho*_p(G) f(G,G') rho_q(G')
+!>     F(p,q) = (1/V) sum_GG' rho_p(G) f*(G,G') rho*_q(G')  (the kernel in
+!>     BEE's pair basis conj(psi_v) psi_c, whose densities are rho*_p)
 !>     rho_p(G) = <c k|exp(iG.r)|v k>  (G = 0: i q0 . <c k|r|v k>, dipole_file)
 !>       fxcG: f = f_xc(G,G') of a Yambo run (e.g. the static kernel whose
 !>             Casida matrix is the W part of the BSE)
@@ -619,7 +620,7 @@ contains
 
    contains
 
-      !> F = (1/V) y^H fm y, columns split over ranks
+      !> F = conj((1/V) y^H fm y), columns split over ranks
       subroutine contract(name)
          character(len=*), intent(in) :: name
          complex(dp), allocatable :: t(:,:)
@@ -657,6 +658,10 @@ contains
                ' all pairs', sum(fabs)/max(sum(abs([(f(q,q), q = 1, n)])), tiny(1.0_dp)), &
                ', largest', rmax
          end if
+         ! BEE's pair basis is B = conj(psi_v) psi_c (as for the real-space
+         ! kernels and the dipoles of epsilon), whose plane-wave densities are
+         ! conj(rho_p(G)): the kernel in that basis is conj(y^H fm y)
+         f = conjg(f)
          call write_kernel(name, f)
       end subroutine contract
 
