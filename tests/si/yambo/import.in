@@ -1,0 +1,13 @@
+! Regression test (make check with HDF5=yes): import of a Yambo run of bulk Si
+! (12 Ry, 8 bands, 4x4x4 mesh, 24 symmetries + time reversal; the wavefunctions
+! are those of a QE run). density_qe.ref and bands_qe.ref (sorted lines of
+! band_energies.dat) come from BEE's 'import' of that QE run.
+&control
+  calculation = 'import_yambo'
+/
+&kernel
+  yambo_save = 'SAVE', yambo_w_dir = 'w'
+  iv = 4, ic = 5, n_occ = 4
+  n1 = 15, n2 = 15, n3 = 15
+  psi_format = 'binary'
+/

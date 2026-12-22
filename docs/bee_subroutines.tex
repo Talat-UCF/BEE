@@ -272,6 +272,37 @@ the sum of QE),
 \code{kpoints.dat}, \code{band\_energies.dat}, \code{energy\_file}
 ($\epsilon_{ic}$). Finally the density of bands $1..n_{\rm occ}$
 ($n_{\rm occ}=N_{\rm el}/2$ by default) as in \code{calculation='density'}.
+\item[\code{run\_import\_yambo}]\label{sec:yambo}
+\code{calculation='import\_yambo'} (modules \code{bee\_yambo}, the reader,
+and \code{bee\_import\_yambo}): the files of \code{import} from the
+databases of a Yambo~5 run (netCDF-4, read with the HDF5 library).
+\begin{itemize}
+\item \code{ns.db1}, \code{ns.wf\_fragments}: lattice, symmetries and states
+at the irreducible $\bk$. The full grid follows Yambo's own order, and
+$C_{S\bk}(S\mathbf G)=C_{\bk}(\mathbf G)$, with a complex conjugate for the
+symmetries that contain time reversal. The states then have the phases
+of Yambo's BSE matrix.
+\item \code{ndb.QP}: $\epsilon^{GW}=\epsilon^{KS}+(E^{QP}-E^{KS})$. Bands
+without a correction keep $\epsilon^{KS}$, with a warning.
+\item \code{ndb.dipoles} holds $i\langle v|\br|c\rangle$, with the non-local
+part of the pseudopotential. \code{dipole\_file} gets $\langle n|\br|m\rangle$,
+rotated to each $\bk$, for valence--conduction pairs; the other elements
+are not stored by Yambo and are written as 0.
+\item \code{ndb.em1s}, \code{ndb.cutoff}, \code{ndb.RIM}, \code{ndb.RIM\_W}:
+\[
+W_{\mathbf G\mathbf G'}(\bq)=\varepsilon^{-1}_{\mathbf G\mathbf G'}(\bq,0)\,
+\frac{4\pi}{|\bq+\mathbf G||\bq+\mathbf G'|},
+\]
+with the Coulomb cutoff of the run and, for the first $\mathbf G$, Yambo's
+averages over the small cell around $\bq$. Written to
+\code{w\_screened\_file} at the irreducible $\bq$; the others follow from
+$W_{S\mathbf G\,S\mathbf G'}(S\bq)=W_{\mathbf G\mathbf G'}(\bq)$, transposed for
+time reversal.
+\end{itemize}
+The default grid, $n_i=2m_i+p_i+1$ ($m_i$ the largest Miller index of the
+states, $p_i$ that of the first \code{yambo\_ng\_pair} $\mathbf G$ vectors),
+gives $\langle c|e^{i\mathbf G\cdot\br}|v\rangle$ exactly for those
+$\mathbf G$.
 \item[\code{run\_kmesh}] \code{calculation='kmesh'}: writes the
 \code{K\_POINTS crystal} card of the full mesh (weights 1) for an nscf
 run without symmetry.

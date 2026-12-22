@@ -81,13 +81,14 @@ endif
 SRCS := bee_kinds.f90 bee_parallel.F90 bee_variables.f90 bee_io.f90  \
         bee_input.f90 bee_qe.f90 bee_hdf5.F90 bee_qe_save.f90         \
         bee_symmetry.f90 bee_xc.f90 bee_density.f90 bee_import.f90    \
+        bee_yambo.f90 bee_import_yambo.f90                            \
         bee_kernels.f90 bee_casida.f90 bee_dmft.f90 bee_fxc.f90       \
         bee_fft.f90 bee_tddft.f90 bee.f90
 OBJS := $(addprefix $(OBJDIR)/,$(addsuffix .o,$(basename $(SRCS))))
 
 CHECKS := check-trion
 ifeq ($(HDF5),yes)
-  CHECKS += check-import check-unfold check-pairs
+  CHECKS += check-import check-unfold check-pairs check-yambo
 endif
 
 .PHONY: all clean check check-trion check-import check-unfold
@@ -120,6 +121,9 @@ $(OBJDIR)/bee_density.o:   $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_qe.o
 $(OBJDIR)/bee_import.o:    $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_qe.o \
                            $(OBJDIR)/bee_qe_save.o $(OBJDIR)/bee_symmetry.o \
                            $(OBJDIR)/bee_density.o
+$(OBJDIR)/bee_yambo.o:     $(OBJDIR)/bee_hdf5.o
+$(OBJDIR)/bee_import_yambo.o: $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_qe.o \
+                           $(OBJDIR)/bee_yambo.o $(OBJDIR)/bee_density.o
 $(OBJDIR)/bee_kernels.o:   $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_qe.o $(OBJDIR)/bee_xc.o \
                            $(OBJDIR)/bee_density.o
 $(OBJDIR)/bee_casida.o:    $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_qe.o
@@ -129,6 +133,7 @@ $(OBJDIR)/bee_fft.o:       $(OBJDIR)/bee_kinds.o
 $(OBJDIR)/bee_tddft.o:     $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_io.o $(OBJDIR)/bee_fft.o \
                            $(OBJDIR)/bee_qe.o
 $(OBJDIR)/bee.o:           $(OBJDIR)/bee_input.o $(OBJDIR)/bee_kernels.o $(OBJDIR)/bee_import.o \
+                           $(OBJDIR)/bee_import_yambo.o \
                            $(OBJDIR)/bee_casida.o $(OBJDIR)/bee_dmft.o $(OBJDIR)/bee_fxc.o \
                            $(OBJDIR)/bee_density.o $(OBJDIR)/bee_tddft.o
 
@@ -195,6 +200,13 @@ check-pairs: check-unfold
           tests/si/pairs/exciton.out
 > @$(CHECK_PAIRS) tests/si/pairs/Eq0 tests/si/ibz/pairs/Eq0 \
           tests/si/pairs/epsilon_0 tests/si/ibz/pairs/epsilon_0
+
+# Import of a Yambo run of bulk Si: energies and density must agree with the
+# import of the QE run it was made from (references in tests/si/yambo)
+check-yambo: $(TARGET)
+> @echo " import of the Yambo run tests/si/yambo (8 k-points, unfolded):"
+> @cd tests/si/yambo && $(RUN) ../../../$(TARGET) import.in > import.out
+> @bash tests/compare_yambo.sh tests/si/yambo
 
 clean:
 > rm -rf $(OBJDIR) $(BINDIR)

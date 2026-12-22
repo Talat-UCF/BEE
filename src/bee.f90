@@ -5,6 +5,7 @@
 !>
 !> From QE           : calculation = 'import' (QE save directory), 'kmesh'
 !>                     ('psi', 'dipole' for pw2casino files)
+!> From Yambo        : calculation = 'import_yambo' (SAVE, GW, screening)
 !> Static properties : calculation = 'density', 'kernel', 'exciton', 'trion'
 !> Dynamics          : calculation = 'dmft', 'fxc', 'tddft', 'qed_tddft'
 program bee
@@ -23,6 +24,7 @@ program bee
    use bee_tddft,     only: run_tddft
    use bee_qe,        only: pwfn_to_psi, pwfn_dipoles
    use bee_import,    only: run_import, run_kmesh
+   use bee_import_yambo, only: run_import_yambo
    implicit none
    character(len=256) :: fname
    integer(i8) :: c0, c1, rate
@@ -53,6 +55,7 @@ program bee
    case ('tddft');   call run_tddft(.false.)
    case ('qed_tddft'); call run_tddft(.true.)
    case ('import');  call run_import()
+   case ('import_yambo'); call run_import_yambo()
    case ('kmesh');   call run_kmesh()
    case ('psi')
       call pwfn_to_psi(pwfn_file, psi_file, n1, n2, n3, psi_phase, n_g_max, &

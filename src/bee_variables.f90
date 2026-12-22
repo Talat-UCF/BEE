@@ -20,6 +20,8 @@ module bee_variables
    !> 'density' : n, |grad n|, lap n (and n(r,r')) from the wavefunctions
    !> 'import'  : read the QE save directory: psi_file, dipole_file,
    !>             density_file, weights, energies (one run; default route)
+   !> 'import_yambo': the same files from a Yambo run (wavefunctions, GW
+   !>             energies, dipoles) and the screened interaction W
    !> 'kmesh'   : K_POINTS card of the full k-point mesh (QE nscf without symmetry)
    !> 'psi'     : psi_file on the real-space grid from QE's pwfn.data
    !> 'dipole'  : dipole_file (interband dipole matrix) from QE's pwfn.data
@@ -115,6 +117,18 @@ module bee_variables
    !> about 4 times smaller and much faster; read by every later step)
    character(len=8) :: psi_format = 'text'
    character(len=len_path) :: kpoints_file = 'kpoints.dat'
+   ! calculation = 'import_yambo' reads the databases of a Yambo run (see
+   ! bee_import_yambo.f90) and writes the files of 'import', plus W
+   character(len=len_path) :: yambo_save    = ' '  !< SAVE folder (ns.db1, ns.wf)
+   character(len=len_path) :: yambo_qp_file = ' '  !< ndb.QP; blank = Kohn-Sham energies
+   !> folder of ndb.em1s, ndb.cutoff, ndb.RIM (and ndb.dipoles); blank = no W
+   character(len=len_path) :: yambo_w_dir   = ' '
+   !> folder of the BSE, for ndb.RIM_W; blank = W without the RIM-W average
+   character(len=len_path) :: yambo_bse_dir = ' '
+   !> G vectors of Yambo's list for which products of two states must be exact
+   !> on the default grid (n1 = n2 = n3 = 0); 0 = all those of the states
+   integer  :: yambo_ng_pair = 0
+   character(len=len_path) :: w_screened_file = 'W_yambo.bin' !< W(q,G,G')
 
    ! ============================================================ &casida
    character(len=len_path) :: kernel_file = 'F_tr_kq_LR.dat' !< e-h kernel

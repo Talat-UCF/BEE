@@ -21,7 +21,9 @@ module bee_input
                       g_bands, pwfn_file, psi_phase, n_g_max, psi_spin,    &
                       psi_normalize, dipole_file, dipole_kind, dipole_tol, &
                       qe_save_dir, k_mesh, k_shift, write_psi, write_dipole, &
-                      write_density, psi_format, kpoints_file, fxcg_file
+                      write_density, psi_format, kpoints_file, fxcg_file,  &
+                      yambo_save, yambo_qp_file, yambo_w_dir, yambo_bse_dir, &
+                      yambo_ng_pair, w_screened_file
    namelist /casida/  kernel_file, corr_file, w_file, kernel_scale,       &
                       epsilon, x_corr, epsilon_ee, ee_spin_factor,         &
                       exciton_energy, weighting, herm_tol, write_vectors,  &
@@ -206,6 +208,20 @@ contains
          call require(dipole_tol >= 0.0_dp, 'dipole_tol must be >= 0')
          call require(all(k_mesh >= 0), 'k_mesh must be >= 0')
          call require(all(k_shift == 0 .or. k_shift == 1), 'k_shift must be 0 or 1')
+      case ('import_yambo')
+         call keyword(psi_phase, 'psi_phase', &
+              [character(8) :: 'bloch', 'periodic', 'legacy'])
+         call keyword(psi_format, 'psi_format', [character(8) :: 'text', 'binary'])
+         call require(len_trim(yambo_save) > 0, '&kernel yambo_save must be set'// &
+                      ' (the SAVE folder of the Yambo run)')
+         call require(all([n1, n2, n3] > 0) .or. all([n1, n2, n3] == 0), &
+                      'n1, n2, n3 must be all > 0 or all 0')
+         call require(nbnd_file >= 0 .and. yambo_ng_pair >= 0, &
+                      'nbnd_file and yambo_ng_pair must be >= 0')
+         if (write_dipole) call require(to_lower(adjustl(dipole_kind)) == 'position', &
+                      'import_yambo writes dipole_kind = ''position'' only')
+         if (write_density) call require(write_psi .and. n_occ > 0, 'write_density'// &
+                      ' needs write_psi = .true. and n_occ (occupied bands)')
       case ('kmesh')
          call require(all(k_mesh > 0), '&kernel k_mesh (three integers > 0) must be set')
          call require(all(k_shift == 0 .or. k_shift == 1), 'k_shift must be 0 or 1')
@@ -320,7 +336,7 @@ contains
       select case (calculation)
       case ('kernel', 'density')
          write(stdout, nml=system); write(stdout, nml=kernel)
-      case ('psi', 'dipole', 'import', 'kmesh')
+      case ('psi', 'dipole', 'import', 'import_yambo', 'kmesh')
          write(stdout, nml=kernel)
       case ('exciton', 'trion')
          write(stdout, nml=system); write(stdout, nml=casida)
