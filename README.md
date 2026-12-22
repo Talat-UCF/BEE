@@ -65,7 +65,8 @@ files written by the steps before it.
    `examples/import_yambo/bee.in`; `tools/check_import.py` compares the
    result with the Python reader `tools/yambo_db.py`. Then `fxc_static`,
    `kernel` (`kernels = 'fxcG vbar'`) and `exciton`: inputs in
-   `examples/import_yambo`, check with `tools/check_fxc.py`.
+   `examples/import_yambo`, check with `tools/check_fxc.py`;
+   `tools/check_dark.py` lists how strongly each exciton absorbs.
 
 After step 2 everything that comes from QE is in place. The older route,
 `pw.x -pw2casino` (with `blip_convert = .false.` in `outdir/pw2casino.dat`,

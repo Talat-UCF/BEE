@@ -16,8 +16,12 @@
 !>  TDDFT interaction tensor:          G
 !>     G(l,m,a,b,k,p) = dV sum_r psi*_lk(r) psi_mk(r) psi_ap(r) psi*_bp(r)
 !>  plane-wave kernels (exciton pairs, q -> 0; fxcg_file):  fxcG, vbar
-!>     F(p,q) = (1/V) sum_GG' rho*_p(G) f(G,G') rho_q(G')
+!>     F(p,q) = [ (1/V) sum_GG' rho*_p(G) f(G,G') rho_q(G') ]^*
 !>     rho_p(G) = <c k|exp(iG.r)|v k>  (G = 0: i q0 . <c k|r|v k>, dipole_file)
+!>     The outer ^* makes F(p,q) the integral of B*_p f B_q, like the kernels
+!>     above: rho*_p(G) = int exp(-iG.r) B_p. It does not change the exciton
+!>     energies, but the dipoles of write_epsilon need it if the crystal has no
+!>     inversion, and so does adding F to one of the kernels above.
 !>       fxcG: f = f_xc(G,G') of a Yambo run (e.g. the static kernel whose
 !>             Casida matrix is the W part of the BSE)
 !>       vbar: f = 4 pi/|q+G|^2 delta_GG', G /= 0 (exchange; |q+G| from
@@ -572,7 +576,7 @@ contains
 
    contains
 
-      !> F = (1/V) y^H fm y, columns split over ranks
+      !> F = [ (1/V) y^H fm y ]^*, columns split over ranks
       subroutine contract(name)
          character(len=*), intent(in) :: name
          complex(dp), allocatable :: t(:,:)
@@ -598,6 +602,7 @@ contains
             end do
          end if
          call para_sum(f)
+         f = conjg(f)
          call para_sum(fabs)
          if (ionode) then
             rmax = 0.0_dp

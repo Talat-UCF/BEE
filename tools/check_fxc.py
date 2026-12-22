@@ -67,7 +67,7 @@ bands = sorted(set(pairs[:, 1]) | set(pairs[:, 2]))
 orb = y.Orbitals(d, y.wavefunctions(save, d, bands), bands, np.abs(g).max(axis=0) + 2)
 Kw, = y.screened_matrix(d, orb, pairs, w, ng_w, [w['W']])
 nk = len(d['k_ibz'])
-Kw_bee = -F.conj() * 2 / nk                                     # F has the weight 2/nk taken out
+Kw_bee = -F * 2 / nk                                            # F has the weight 2/nk taken out
 check('screened term of the BSE', np.abs(Kw_bee - Kw).max() * y.HA2EV * 1000, 1e-3, 'meV')
 
 c = 2 / (d['volume'] * nk)

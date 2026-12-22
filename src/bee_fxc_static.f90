@@ -3,12 +3,11 @@
 !> calculation = 'import_yambo'.
 !>
 !> 1. Screened term of the BSE between exciton pairs p = (k,v,c), p' = (k',v',c'):
-!>      F_W(p,p') = -1/(2V) [ sum_GG' rho_cc'(q+G) W(G,G',q) rho_vv'(q+G')^* ]^*,
+!>      F_W(p,p') = -1/(2V) sum_GG' rho_cc'(q+G) W(G,G',q) rho_vv'(q+G')^*,
 !>      rho_ij(q+G) = <i k|exp(i(q+G).r)|j k'>,  q = k - k'
 !>    (K_correlation_kernel_std.F of Yambo). With the weights w = 2/nk of the
-!>    exciton step, F_W w is minus the screened term of Yambo's BSE matrix. The
-!>    complex conjugate is the convention of BEE's kernels (F(p,q) with
-!>    conj(B_p) on the left). At q = 0 the elements G = 0 are delta_ij.
+!>    exciton step, F_W w is the screened term of Yambo's BSE matrix (with its
+!>    sign), and BEE's eigenvectors are those of Yambo. At q = 0 the elements G = 0 are delta_ij.
 !>    Only p <= p' is computed. The other triangle is the same except for the
 !>    cut of the G list of W, not the same around q and -q; Yambo cuts in its
 !>    own order of the pairs (bands before the k of a star), so with several
@@ -16,9 +15,9 @@
 !>    1 meV in an element, 0.03 meV in the exciton energies).
 !> 2. Pair functions rho_p(G) = <c k|exp(iG.r)|v k>, with rho_p(0) =
 !>    i q0 . <c|r|v>, as in the kernel fxcG (bee_kernels.f90).
-!> 3. f_xc is the solution of  (1/V) rho^H f_xc rho = F_W  through the singular
+!> 3. f_xc is the solution of  (1/V) rho^H f_xc rho = F_W^*  through the singular
 !>    values of rho = U s Z^H:
-!>      f_xc = V U s^-1 (Z^H F_W Z) s^-1 U^H,
+!>      f_xc = V U s^-1 (Z^H F_W^* Z) s^-1 U^H,
 !>    without those below fxc_tol times the largest. Exact if none is dropped;
 !>    otherwise the part of F_W that is lost is printed.
 !>
@@ -122,7 +121,7 @@ contains
       deallocate(psib)
       call write_kernel('W', fw)
       if (ionode) then
-         call invert_pairs(g, ng, np, y, fw, fx)
+         call invert_pairs(g, ng, np, y, conjg(fw), fx)
          call write_fxc(w, ng, fx)
       end if
    end subroutine run_fxc_static
@@ -203,7 +202,7 @@ contains
                      do jcp = 1, n_cond
                         pp = pair_index(kp, jvp, jcp)
                         if (pp < p) cycle
-                        f(p,pp) = -conjg(sum(rc(:,jc,jcp)*wr(:,jv + (jvp-1)*n_val))) &
+                        f(p,pp) = -sum(rc(:,jc,jcp)*wr(:,jv + (jvp-1)*n_val)) &
                                   /(2.0_dp*g%volume)
                         if (pp == p) f(p,p) = real(f(p,p), dp)
                         f(pp,p) = conjg(f(p,pp))
@@ -244,7 +243,7 @@ contains
       end subroutine density
    end subroutine screened_term
 
-   !> f_xc from the pair functions y(G,p) and F_W, by singular values.
+   !> f_xc from the pair functions y(G,p) and fw = F_W^*, by singular values.
    subroutine invert_pairs(g, ng, np, y, fw, fx)
       type(qe_grid), intent(in)  :: g
       integer,       intent(in)  :: ng, np
