@@ -87,10 +87,10 @@ OBJS := $(addprefix $(OBJDIR)/,$(addsuffix .o,$(basename $(SRCS))))
 
 CHECKS := check-trion
 ifeq ($(HDF5),yes)
-  CHECKS += check-import check-unfold check-pairs
+  CHECKS += check-import check-unfold check-pairs check-poles
 endif
 
-.PHONY: all clean check check-trion check-import check-unfold
+.PHONY: all clean check check-trion check-import check-unfold check-pairs check-poles
 
 all: $(TARGET)
 
@@ -195,6 +195,16 @@ check-pairs: check-unfold
           tests/si/pairs/exciton.out
 > @$(CHECK_PAIRS) tests/si/pairs/Eq0 tests/si/ibz/pairs/Eq0 \
           tests/si/pairs/epsilon_0 tests/si/ibz/pairs/epsilon_0
+
+# Frequency-dependent f_xc in pole form: poles_to_bee.py must reproduce the
+# 1s of a synthetic BSE; on the Si pairs (synthetic kernel) the lowest state
+# E_1 of the extended Casida must be an eigenvalue of the static Casida with
+# f(E_1) (python3 with numpy, skipped without)
+check-poles: check-import
+> @echo " f_xc poles, tools/poles_to_bee.py on a synthetic Yambo dump:"
+> @bash tests/poles/run_test.sh
+> @echo " f_xc poles, extended Casida against the static kernel f(E_1) (Si):"
+> @bash tests/si/poles/run_test.sh $(CURDIR)/$(TARGET) "$(RUN)"
 
 clean:
 > rm -rf $(OBJDIR) $(BINDIR)

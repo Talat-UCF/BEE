@@ -22,6 +22,11 @@
 !>             Casida matrix is the W part of the BSE)
 !>       vbar: f = 4 pi/|q+G|^2 delta_GG', G /= 0 (exchange; |q+G| from
 !>             the same file, so a Coulomb cutoff of that run is kept)
+!>  pole couplings of a frequency-dependent f_xc (fxcg_file written by
+!>  tools/poles_to_bee.py: f = f_bg + sum_n w_n w_n^H/(omega - wbar_n)):  poles
+!>     g(p,n) = V^(-1/2) sum_G conj(rho_p(G)) w_n(G), so that the kernel is
+!>     F_fxcG + sum_n g_n g_n^H/(omega - wbar_n)  (file <prefix>poles.dat,
+!>     read by the exciton run through pole_file)
 !>
 !> Pair amplitude B(r,p) = psi_{c,k}(r) psi*_{v,k_ref}(r) for
 !> pair_type = 'trion' (hole fixed at k_ref) and psi_{c,k} psi*_{v,k}
@@ -44,10 +49,10 @@ module bee_kernels
    private
    public :: run_kernels
 
-   integer, parameter :: nknown = 12
+   integer, parameter :: nknown = 13
    character(len=*), parameter :: known(nknown) = [character(len=8) :: &
         'local', 'lda', 'gea', 'pw91', 'pbe', 'corr', 'lr', 'slater', 'w', 'g', &
-        'fxcg', 'vbar']
+        'fxcg', 'vbar', 'poles']
    character(len=*), parameter :: suffix(8) = [character(len=8) :: &
         'localx', 'LDAx', 'GEAx', 'PW91x', 'PBEx', 'corr', 'LR', 'Slater']
    integer, parameter :: nblk = 64   !< grid rows per DGEMM in nonlocal_kernel
@@ -84,10 +89,10 @@ contains
       logical  :: need_pairs
 
       call parse_kernel_list(kernels, want)
-      need_pairs = any(want(1:9)) .or. want(11) .or. want(12)
+      need_pairs = any(want(1:9)) .or. any(want(11:13))
       if (need_pairs) call require_bands(want(9))
-      if ((want(11) .or. want(12)) .and. pair_type /= 'exciton') call bee_error( &
-         'run_kernels', 'kernels fxcG and vbar need pair_type = ''exciton''')
+      if (any(want(11:13)) .and. pair_type /= 'exciton') call bee_error( &
+         'run_kernels', 'kernels fxcG, vbar and poles need pair_type = ''exciton''')
 
       call grid_setup(n1, n2, n3, a1, a2, a3, g)
       if (ionode) then
@@ -192,7 +197,8 @@ contains
       end if
 
       ! ------------------------------------- plane-wave kernels (q -> 0)
-      if (want(11) .or. want(12)) call gspace_kernels(g, np, b, want(11), want(12), f)
+      if (any(want(11:13))) call gspace_kernels(g, np, b, want(11), want(12), &
+                                                want(13), f)
 
       ! --------------------------------------------- electron-electron W
       if (want(9)) then
@@ -307,7 +313,7 @@ contains
          end do
          if (.not. found) call bee_error('parse_kernel_list', &
             'unknown kernel "'//s(i0:i1)//'"; use local LDA GEA PW91 PBE '// &
-            'corr LR Slater W G fxcG vbar')
+            'corr LR Slater W G fxcG vbar poles')
          i0 = i1 + 1
       end do
       if (.not. any(want)) call bee_error('parse_kernel_list', &
@@ -504,19 +510,21 @@ contains
    !> |F(p,p)|, i.e. how much the terms of F(p,p) cancel (1 = not at all);
    !> a large value makes F sensitive to small differences between these pair
    !> densities and those of the run that produced f.
-   subroutine gspace_kernels(g, n, b, do_fxc, do_vbar, f)
+   !> poles: the section 'POLES001' after the (single, q -> 0) f block of
+   !> fxcg_file: npole, wbar(npole) (Hartree), w(ng,npole).
+   subroutine gspace_kernels(g, n, b, do_fxc, do_vbar, do_poles, f)
       use iso_fortran_env, only: int32
       type(qe_grid), intent(in)  :: g
       integer,       intent(in)  :: n
       complex(dp),   intent(in)  :: b(g%nr, n)
-      logical,       intent(in)  :: do_fxc, do_vbar
+      logical,       intent(in)  :: do_fxc, do_vbar, do_poles
       complex(dp),   intent(out) :: f(n, n)    !< work: the kernel matrix
       character(len=8) :: tag
       character(len=16) :: cm
-      integer(int32) :: ng4, nq4
+      integer(int32) :: ng4, nq4, npole4
       integer(int32), allocatable :: iq4(:), mill(:,:)
-      real(dp),    allocatable :: qcrys(:,:), qpg(:,:)
-      complex(dp), allocatable :: fm(:,:), y(:,:), e(:,:), d(:,:)
+      real(dp),    allocatable :: qcrys(:,:), qpg(:,:), wbar(:)
+      complex(dp), allocatable :: fm(:,:), y(:,:), e(:,:), d(:,:), wv(:,:)
       real(dp) :: q0(3), ph
       integer  :: u, ios, ng, ig, r0, r1, ir, p, mmax(3)
 
@@ -538,10 +546,26 @@ contains
       if (iq4(1) /= 1) call bee_error('gspace_kernels', 'the first q of '// &
          trim(fxcg_file)//' must be iq = 1 (q -> 0): convert with --iq 1')
       allocate(fm(ng, ng))
-      if (do_fxc) then
+      if (do_fxc .or. do_poles) then
          read(u, iostat=ios) fm
          if (ios /= 0) call bee_error('gspace_kernels', trim(fxcg_file)// &
                                       ' is shorter than its header says')
+      end if
+      if (do_poles) then
+         if (nq4 /= 1) call bee_error('gspace_kernels', 'kernel poles: '// &
+            trim(fxcg_file)//' must hold one q (q -> 0)')
+         read(u, iostat=ios) tag
+         if (ios /= 0 .or. tag /= 'POLES001') call bee_error('gspace_kernels', &
+            'kernel poles: '//trim(fxcg_file)//' has no pole section'// &
+            ' (write it with tools/poles_to_bee.py)')
+         read(u) npole4
+         if (npole4 < 1) call bee_error('gspace_kernels', 'kernel poles: no poles in '// &
+                                        trim(fxcg_file))
+         allocate(wbar(npole4), wv(ng, npole4))
+         read(u, iostat=ios) wbar
+         read(u, iostat=ios) wv
+         if (ios /= 0) call bee_error('gspace_kernels', trim(fxcg_file)// &
+                                      ': the pole section is incomplete')
       end if
       close(u)
       if (any(mill(:,1) /= 0)) call bee_error('gspace_kernels', &
@@ -584,6 +608,7 @@ contains
       end do
 
       if (do_fxc) call contract('fxcG')
+      if (do_poles) call pole_couplings()
       if (do_vbar) then
          fm = zero
          do ig = 2, ng
@@ -634,6 +659,38 @@ contains
          end if
          call write_kernel(name, f)
       end subroutine contract
+
+      !> g(p,n) = V^(-1/2) sum_G conj(rho_p(G)) w_n(G), written as
+      !> <prefix>poles.dat: a comment, "npole np", npole lines "n wbar_n"
+      !> (Hartree), then np x npole lines "p n (re,im)" = g(p,n)
+      subroutine pole_couplings()
+         complex(dp), allocatable :: gc(:,:)
+         integer :: uo, jn
+         character(len=len_path) :: fname
+         if (.not. ionode) return
+         allocate(gc(n, size(wbar)))
+         call zgemm('C', 'N', n, size(wbar), ng, cmplx(1.0_dp/sqrt(g%volume), 0.0_dp, dp), &
+                    y, ng, wv, ng, zero, gc, n)
+         fname = trim(kernel_prefix)//'poles.dat'
+         uo = open_new(fname)
+         write(uo,'(a)') '# pole couplings g(p,n) of a frequency-dependent f_xc'// &
+                         ' (tools/poles_to_bee.py): npole np, wbar_n (Ha), g(p,n)'
+         write(uo,'(2i10)') size(wbar), n
+         do jn = 1, size(wbar)
+            write(uo,'(i8,es26.16e3)') jn, wbar(jn)
+         end do
+         do p = 1, n
+            do jn = 1, size(wbar)
+               write(uo,'(2i8,1x,"(",es24.15e3,",",es24.15e3,")")') p, jn, &
+                    real(gc(p,jn)), aimag(gc(p,jn))
+            end do
+         end do
+         close(uo)
+         write(stdout,'(a,i0,a,f10.4,a,f10.4,a,es10.3,a)') ' poles: ', size(wbar), &
+            ' poles from', hartree_ev*minval(wbar), ' to', hartree_ev*maxval(wbar), &
+            ' eV, max |g| =', maxval(abs(gc)), ' Ha^(1/2)'
+         write(stdout,'(a)') ' written '//trim(fname)
+      end subroutine pole_couplings
 
       !> d(:,p) = <v k|r|c k> (bohr) of pair p from dipole_file: for each k,
       !> n, m (nbnd_file bands) three lines "(re,im)" = <n|r|m>_x,y,z

@@ -1,0 +1,22 @@
+! Regression test (make check-poles, needs python3 + numpy): pole couplings
+! of a frequency-dependent f_xc on the Si pairs of ../pairs (4 valence x 4
+! conduction bands, full 4x4x4 mesh). fxc_A.bin is a synthetic pole-form
+! kernel (make_si_poles.py). The kernel run in B/ uses the static kernel
+! f_bg + sum_n w_n w_n^H/(E_1 - wbar_n) at the lowest state E_1 of the
+! extended Casida of A: E_1 must be an eigenvalue of that static problem.
+&control
+  calculation = 'kernel'
+/
+&system
+  nk = 64, ik_ref = 1, weight_file = '../weight.dat'
+/
+&kernel
+  psi_file = '../psi_grid.dat', psi_format = 'binary'
+  dipole_file = '../dipole_matrix.dat', fxcg_file = 'fxc_A.bin'
+  kernels = 'fxcG vbar poles', pair_type = 'exciton', pair_file = 'pairs.dat'
+  n1 = 15, n2 = 15, n3 = 15
+  nbnd_file = 8, iv = 4, ic = 5, n_val = 4, n_cond = 4
+  a1 = -5.1, 0.0, 5.1
+  a2 =  0.0, 5.1, 5.1
+  a3 = -5.1, 5.1, 0.0
+/

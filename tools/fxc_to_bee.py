@@ -41,23 +41,11 @@ def read_cell(path):
     return np.array([a[1], a[2], a[3]])          # rows a_i (bohr)
 
 
-def main():
-    ap = argparse.ArgumentParser(description='Yambo fxc .npz -> BEE fxcg_file')
-    ap.add_argument('npz')
-    ap.add_argument('import_out')
-    ap.add_argument('--out', default='fxc_bee.bin')
-    ap.add_argument('--iq', default='1', help="comma list of q (1-based) or 'all'")
-    a = ap.parse_args()
-
-    A = read_cell(a.import_out)
-    vol = abs(np.linalg.det(A))
-    d = np.load(a.npz, allow_pickle=True)
-    G = np.asarray(d['G'], float)                 # (ng, 3) Yambo units
-    qy = np.asarray(d['q'], float)                # (nq, 3)
-    iqs = np.asarray(d['iq'], int)
-    qpg = np.asarray(d['qpg'], float)             # (nq, ng)
+def map_g(G, qy, iqs, qpg, A):
+    """Miller indices of Yambo's G vectors in the cell A (rows a_i, bohr), the
+    scale s (bohr^-1 per Yambo unit and axis) and the optical q0 (bohr^-1,
+    Cartesian; 0 if iq = 1 is not in the file). Stops if the cells differ."""
     ng = G.shape[0]
-    print(f'{a.npz}: {ng} G vectors, {len(iqs)} q-points, cell volume {vol:.4f} bohr^3')
     if np.abs(G[0]).max() > 1e-8:
         sys.exit('the first G vector is not G = 0')
 
@@ -101,14 +89,6 @@ def main():
     rel = np.abs(np.linalg.norm(gc_exact[sel] + qy[j0] * s, axis=1) / qpg[j0, sel] - 1).max()
     print(f'|q+G| of the G with |G_par| > 0.5: max relative deviation from the cell {rel:.1e}')
 
-    if a.iq == 'all':
-        keep = list(range(len(iqs)))
-    else:
-        want = [int(x) for x in a.iq.split(',')]
-        keep = [int(np.where(iqs == w)[0][0]) for w in want if w in iqs]
-        if len(keep) != len(want):
-            sys.exit(f'--iq {a.iq}: not all of these q are in the file ({list(iqs)})')
-
     # optical q of iq = 1: its length in bohr^-1 from |q+G=0| (3D: qpg = q;
     # slab cutoff of height L = |a3|: qpg^2 = q^2/(1 - exp(-q L/2)))
     q0 = np.zeros(3)
@@ -136,6 +116,36 @@ def main():
         q0 = qd * best[1]
         print(f'optical q (iq = 1): |q0| = {best[1]:.4e} bohr^-1 along {qd}, '
               f'Coulomb: {best[0]}' + (f' (slab, L = {L:.4f} bohr)' if best[0] == 'slab' else ''))
+
+    return mi, s, q0
+
+
+def main():
+    ap = argparse.ArgumentParser(description='Yambo fxc .npz -> BEE fxcg_file')
+    ap.add_argument('npz')
+    ap.add_argument('import_out')
+    ap.add_argument('--out', default='fxc_bee.bin')
+    ap.add_argument('--iq', default='1', help="comma list of q (1-based) or 'all'")
+    a = ap.parse_args()
+
+    A = read_cell(a.import_out)
+    vol = abs(np.linalg.det(A))
+    d = np.load(a.npz, allow_pickle=True)
+    G = np.asarray(d['G'], float)                 # (ng, 3) Yambo units
+    qy = np.asarray(d['q'], float)                # (nq, 3)
+    iqs = np.asarray(d['iq'], int)
+    qpg = np.asarray(d['qpg'], float)             # (nq, ng)
+    ng = G.shape[0]
+    print(f'{a.npz}: {ng} G vectors, {len(iqs)} q-points, cell volume {vol:.4f} bohr^3')
+    mi, s, q0 = map_g(G, qy, iqs, qpg, A)
+
+    if a.iq == 'all':
+        keep = list(range(len(iqs)))
+    else:
+        want = [int(x) for x in a.iq.split(',')]
+        keep = [int(np.where(iqs == w)[0][0]) for w in want if w in iqs]
+        if len(keep) != len(want):
+            sys.exit(f'--iq {a.iq}: not all of these q are in the file ({list(iqs)})')
 
     qcrys = (qy[keep] * s) @ A.T / (2 * np.pi)
     fx = d['fxc']

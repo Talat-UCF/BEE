@@ -28,6 +28,16 @@
 !>   eps_j(w) = 1 - (4 pi/V) sum_S |t_S|^2 [1/(w - E_S + i d) - 1/(w + E_S + i d)]
 !> (V cell volume, d = broadening; QE weights sum to 2, so both spins are
 !> included). epsilon_ip_0 is the same with Y_S = 1 on one pair (no kernel).
+!>
+!> Frequency-dependent f_xc in pole form (exciton, pole_file written by the
+!> kernel run with kernels = '... poles'): K(omega) = K + s sum_n g_n g_n^H
+!> /(omega - wbar_n), s = kernel_scale/epsilon. With y_n = sqrt(s) g_n^H
+!> D^(1/2) A/(omega - wbar_n) the Casida equation becomes the linear
+!> Hermitian problem
+!>   [ E + D^(1/2) K D^(1/2)    sqrt(s) D^(1/2) g ] [A]         [A]
+!>   [ sqrt(s) g^H D^(1/2)      diag(wbar)        ] [y] = omega [y]
+!> (one extra row per pole). Eq0 lists all its states; the oscillator
+!> strengths and epsilon use the pair part A (|A|^2 + |y|^2 = 1).
 module bee_casida
    use bee_kinds
    use bee_variables
@@ -66,11 +76,12 @@ contains
    subroutine run_casida(with_trion)
       logical, intent(in) :: with_trion
       real(dp),    allocatable :: e(:), ev_e(:), wk(:), ev(:), evi(:), wp(:)
-      complex(dp), allocatable :: h(:,:), kt(:,:), kmat(:,:), x(:,:)
+      complex(dp), allocatable :: h(:,:), kt(:,:), kmat(:,:), x(:,:), gp(:,:)
+      real(dp),    allocatable :: wbar(:)
       integer,     allocatable :: pk(:), pv(:), pc(:)
       character(len=16) :: scheme
       real(dp) :: dev, eref, vol
-      integer  :: i, u, n, pref, nbh
+      integer  :: i, u, n, pref, nbh, npole
 
       allocate(wk(nk))
       call read_weights(weight_file, nk, wk)
@@ -127,9 +138,20 @@ contains
          scheme = 'symmetric'
          if (dev > herm_tol) scheme = 'general'
       end if
+      npole = 0
+      if (len_trim(pole_file) > 0) then
+         if (scheme /= 'symmetric') call bee_error('run_casida', 'pole_file needs'// &
+            ' a Hermitian kernel (|K - K^H|/|K| above herm_tol)')
+         call read_poles(n, wbar, gp)
+         npole = size(wbar)
+         gp = sqrt(kernel_scale/epsilon)*gp
+      end if
       if (ionode) then
          write(stdout,'(a,es10.3)') ' |K - K^H| / |K| = ', dev
          write(stdout,'(a)') ' weighting scheme: '//trim(scheme)
+         if (npole > 0) write(stdout,'(a,i0,a,f10.4,a,f10.4,a)') ' f_xc poles: ', &
+            npole, ' from '//trim(pole_file)//' (', hartree_ev*minval(wbar), ' to', &
+            hartree_ev*maxval(wbar), ' eV), extended Casida matrix'
          if (scheme == 'symmetric' .and. dev > herm_tol) write(stdout,'(a)') &
             ' WARNING: K is not Hermitian; its Hermitian part is used.'
          if (scheme == 'legacy') write(stdout,'(a)') ' WARNING: legacy '// &
@@ -149,8 +171,22 @@ contains
          h = kt*spread(sqrt(wp), 1, n)*spread(sqrt(wp), 2, n)
          h = 0.5_dp*(h + conjg(transpose(h)))
          call add_diagonal(h, e)
-         call diag_hermitian(h, ev)
-         x = h
+         if (npole > 0) then
+            ! extended matrix: one row per pole of f_xc
+            deallocate(x, ev)
+            allocate(x(n+npole, n+npole), ev(n+npole))
+            x = zero
+            x(1:n, 1:n) = h
+            do i = 1, npole
+               x(1:n, n+i) = sqrt(wp)*gp(:,i)
+               x(n+i, 1:n) = conjg(x(1:n, n+i))
+               x(n+i, n+i) = wbar(i)
+            end do
+            call diag_hermitian(x, ev)
+         else
+            call diag_hermitian(h, ev)
+            x = h
+         end if
       case ('general')
          h = kt*spread(wp, 1, n)
          call add_diagonal(h, e)
@@ -167,7 +203,7 @@ contains
 
       if (.not. ionode) return
       u = open_new('Eq0')
-      do i = 1, n
+      do i = 1, size(ev)
          if (scheme == 'general') then
             write(u,'(i8,2es26.15e3)') i, hartree_ev*(ev(i) - eref), hartree_ev*evi(i)
          else
@@ -176,14 +212,45 @@ contains
       end do
       close(u)
       write(stdout,'(a)') ' lowest states (eV, relative to E(k_ref)):'
-      do i = 1, min(n, 10)
+      do i = 1, min(size(ev), 10)
          write(stdout,'(i8,f16.8)') i, hartree_ev*(ev(i) - eref)
       end do
 
+      ! spectra and epsilon from the pair part of the eigenvectors
       if (write_vectors) call write_eigenvectors(x)
-      if (spectra) call write_spectra(hartree_ev*ev, x, wp)
-      if (write_epsilon) call write_eps(ev, x, wp, pk, pv, pc, nbh, vol, e)
+      if (spectra) call write_spectra(hartree_ev*ev, x(1:n,:), wp)
+      if (write_epsilon) call write_eps(ev, x(1:n,:), wp, pk, pv, pc, nbh, vol, e)
    end subroutine run_casida
+
+   !> pole_file (kernel run, kernels = '... poles'): a comment, "npole np",
+   !> npole lines "n wbar_n" (Hartree), np x npole lines "p n (re,im)" = g(p,n)
+   subroutine read_poles(n, wbar, gp)
+      integer,                  intent(in)  :: n
+      real(dp),    allocatable, intent(out) :: wbar(:)
+      complex(dp), allocatable, intent(out) :: gp(:,:)
+      integer :: u, ios, npole, nph, i, j, p, jn
+      complex(dp) :: z
+      u = open_old(pole_file)
+      read(u, *, iostat=ios)
+      read(u, *, iostat=ios) npole, nph
+      if (ios /= 0 .or. npole < 1) call bee_error('read_poles', 'cannot read the'// &
+         ' header of '//trim(pole_file))
+      if (nph /= n) call bee_error('read_poles', trim(pole_file)// &
+         ' was written for another number of pairs')
+      allocate(wbar(npole), gp(n, npole))
+      do i = 1, npole
+         read(u, *, iostat=ios) j, wbar(i)
+         if (ios /= 0 .or. j /= i) call bee_error('read_poles', 'bad pole list in '// &
+                                                  trim(pole_file))
+      end do
+      do i = 1, n*npole
+         read(u, *, iostat=ios) p, jn, z
+         if (ios /= 0 .or. p < 1 .or. p > n .or. jn < 1 .or. jn > npole) &
+            call bee_error('read_poles', trim(pole_file)//' is incomplete')
+         gp(p, jn) = z
+      end do
+      close(u)
+   end subroutine read_poles
 
    subroutine add_diagonal(h, e)
       complex(dp), intent(inout) :: h(:,:)

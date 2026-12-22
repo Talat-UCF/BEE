@@ -28,7 +28,8 @@ module bee_input
                       spectra, oscillator, lineshape, broadening,          &
                       omega_min, omega_step, n_omega, gamma2,              &
                       temperature_em, emission_scale, pair_file,           &
-                      band_energy_file, dipole_file, scissor, write_epsilon
+                      band_energy_file, dipole_file, scissor, write_epsilon, &
+                      pole_file
    namelist /dmft/    dos_file, n_orb, n_eps, mu, n_site, imp_site,       &
                       n_corr, dos_column_map, d_eps, i_fermi, temperature, &
                       n_matsubara, u_start, u_step, n_u, j_over_u,         &
@@ -236,6 +237,16 @@ contains
          call require(broadening > 0.0_dp, 'broadening must be > 0')
          if (calculation == 'trion') &
             call require(epsilon_ee /= 0.0_dp, 'epsilon_ee must be non-zero')
+         if (len_trim(pole_file) > 0) then
+            call require(calculation == 'exciton', &
+               'pole_file needs calculation = ''exciton''')
+            call require(weighting == 'auto' .or. weighting == 'symmetric', &
+               'pole_file needs weighting = auto or symmetric (Hermitian kernel)')
+            call require(kernel_scale/epsilon > 0.0_dp, &
+               'pole_file needs kernel_scale/epsilon > 0')
+            call require(scissor == 0.0_dp, 'pole_file: the pole energies belong'// &
+               ' to the energies of the Yambo run; use scissor = 0')
+         end if
          if (write_epsilon) then
             call require(calculation == 'exciton', &
                'write_epsilon needs calculation = ''exciton''')

@@ -103,6 +103,15 @@ tests/*/*/Eq0
 tests/*/*/vectors
 tests/*/*/epsilon_*
 tests/si/ibz/pairs/
+tests/si/poles/*.bin
+tests/si/poles/B/
+tests/si/poles/C/
+tests/poles/*.bin
+tests/poles/*.npz
+tests/poles/*.out
+tests/poles/wpart.bin
+tests/poles/import.out
+__pycache__/
 # ---- LaTeX
 docs/*.aux
 docs/*.log

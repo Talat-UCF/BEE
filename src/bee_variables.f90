@@ -48,10 +48,11 @@ module bee_variables
    character(len=len_path) :: w_output_file       = 'W_kq.dat'
    character(len=len_path) :: g_output_file       = 'G_kp.dat'
    !> space separated list of: local LDA GEA PW91 PBE corr LR Slater W G
-   !> fxcG vbar
+   !> fxcG vbar poles
    character(len=256) :: kernels = 'LR'
    !> kernels 'fxcG' and 'vbar' (exciton pairs): f_xc(G,G') at q -> 0 and
-   !> |q+G| of a Yambo run, converted by tools/fxc_to_bee.py
+   !> |q+G| of a Yambo run, converted by tools/fxc_to_bee.py; kernel 'poles':
+   !> the pole section of a file written by tools/poles_to_bee.py
    character(len=len_path) :: fxcg_file = 'fxc_bee.bin'
    !> 'trion'  : B(r,k) = psi_{ic,k}(r) psi*_{iv,k_ref}(r)  (hole fixed)
    !> 'exciton': B(r,k) = psi_{ic,k}(r) psi*_{iv,k}(r)      (vertical)
@@ -119,6 +120,9 @@ module bee_variables
    ! ============================================================ &casida
    character(len=len_path) :: kernel_file = 'F_tr_kq_LR.dat' !< e-h kernel
    character(len=len_path) :: corr_file   = ' '              !< optional
+   !> exciton: pole couplings of a frequency-dependent f_xc (written by the
+   !> kernel run with kernels = '... poles'): extended Casida matrix
+   character(len=len_path) :: pole_file   = ' '
    character(len=len_path) :: w_file      = 'W_kq.dat'       !< trions only
    real(dp) :: kernel_scale   = 1.0_dp   !< extra factor on the e-h kernel
    real(dp) :: epsilon        = 1.0_dp   !< screening of the e-h kernel
