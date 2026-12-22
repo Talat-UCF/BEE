@@ -25,7 +25,7 @@
 !>             the same file, so a Coulomb cutoff of that run is kept)
 !>  pole couplings of a frequency-dependent f_xc (fxcg_file written by
 !>  tools/poles_to_bee.py: f = f_bg + sum_n w_n w_n^H/(omega - wbar_n)):  poles
-!>     g(p,n) = V^(-1/2) sum_G conj(rho_p(G)) w_n(G), so that the kernel is
+!>     g(p,n) = V^(-1/2) sum_G rho_p(G) conj(w_n(G)), so that the kernel is
 !>     F_fxcG + sum_n g_n g_n^H/(omega - wbar_n)  (file <prefix>poles.dat,
 !>     read by the exciton run through pole_file)
 !>
@@ -665,7 +665,7 @@ contains
          call write_kernel(name, f)
       end subroutine contract
 
-      !> g(p,n) = V^(-1/2) sum_G conj(rho_p(G)) w_n(G), written as
+      !> g(p,n) = V^(-1/2) sum_G rho_p(G) conj(w_n(G)), written as
       !> <prefix>poles.dat: a comment, "npole np", npole lines "n wbar_n"
       !> (Hartree), then np x npole lines "p n (re,im)" = g(p,n)
       subroutine pole_couplings()
@@ -676,6 +676,7 @@ contains
          allocate(gc(n, size(wbar)))
          call zgemm('C', 'N', n, size(wbar), ng, cmplx(1.0_dp/sqrt(g%volume), 0.0_dp, dp), &
                     y, ng, wv, ng, zero, gc, n)
+         gc = conjg(gc)                     ! pair basis conj(psi_v) psi_c, see contract
          fname = trim(kernel_prefix)//'poles.dat'
          uo = open_new(fname)
          write(uo,'(a)') '# pole couplings g(p,n) of a frequency-dependent f_xc'// &
