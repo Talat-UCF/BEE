@@ -15,7 +15,8 @@ module bee_input
    namelist /kernel/  psi_file, density_file, density_nonloc_file,        &
                       kernel_prefix, w_output_file, g_output_file,         &
                       kernels, pair_type, xc_form, n1, n2, n3, nbnd_file,  &
-                      iv, ic, a1, a2, a3, n_min, alpha_lr, minimum_image,  &
+                      iv, ic, n_val, n_cond, pair_file,                    &
+                      a1, a2, a3, n_min, alpha_lr, minimum_image,          &
                       image_shells, density_source, n_occ, write_nonloc,   &
                       g_bands, pwfn_file, psi_phase, n_g_max, psi_spin,    &
                       psi_normalize, dipole_file, dipole_kind, dipole_tol, &
@@ -26,7 +27,8 @@ module bee_input
                       exciton_energy, weighting, herm_tol, write_vectors,  &
                       spectra, oscillator, lineshape, broadening,          &
                       omega_min, omega_step, n_omega, gamma2,              &
-                      temperature_em, emission_scale
+                      temperature_em, emission_scale, pair_file,           &
+                      band_energy_file, dipole_file, scissor, write_epsilon
    namelist /dmft/    dos_file, n_orb, n_eps, mu, n_site, imp_site,       &
                       n_corr, dos_column_map, d_eps, i_fermi, temperature, &
                       n_matsubara, u_start, u_step, n_u, j_over_u,         &
@@ -183,12 +185,13 @@ contains
          end if
          if (calculation == 'density' .or. density_source == 'psi') then
             call require(n_occ > 0, '&kernel n_occ (occupied bands) must be > 0')
-            if (nbnd_file == 0) nbnd_file = max(iv, ic, n_occ)
+            if (nbnd_file == 0) nbnd_file = max(iv, ic + n_cond - 1, n_occ)
             call require(nbnd_file >= n_occ, 'nbnd_file < n_occ')
          end if
          if (calculation == 'kernel') then
-            if (nbnd_file == 0) nbnd_file = max(iv, ic, g_bands(2))
+            if (nbnd_file == 0) nbnd_file = max(iv, ic + n_cond - 1, g_bands(2))
             call require(nbnd_file >= g_bands(2), 'nbnd_file < g_bands(2)')
+            if (len_trim(pair_file) == 0) pair_file = 'pairs.dat'
          end if
       case ('import')
          call keyword(psi_phase, 'psi_phase', &
@@ -233,6 +236,14 @@ contains
          call require(broadening > 0.0_dp, 'broadening must be > 0')
          if (calculation == 'trion') &
             call require(epsilon_ee /= 0.0_dp, 'epsilon_ee must be non-zero')
+         if (write_epsilon) then
+            call require(calculation == 'exciton', &
+               'write_epsilon needs calculation = ''exciton''')
+            call require(len_trim(pair_file) > 0, &
+               'write_epsilon needs pair_file (written by the kernel run)')
+            call require(weighting /= 'legacy', &
+               'write_epsilon needs weighting = auto, symmetric or general')
+         end if
       case ('dmft')
          call require(n_site > 0 .and. n_orb > 0 .and. n_eps > 0, &
                       '&dmft n_site, n_orb, n_eps must be > 0')
