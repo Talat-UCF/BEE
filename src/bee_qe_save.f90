@@ -10,8 +10,9 @@
 !>
 !> Also the k-point mesh: BEE works on the full uniform Monkhorst-Pack
 !> mesh (all nk1 x nk2 x nk3 points, equal weights). kmesh_crystal
-!> generates it in the order of QE's automatic grid; check_full_mesh
-!> verifies that the save directory holds exactly that mesh.
+!> generates it in the order of QE's automatic grid; module bee_symmetry
+!> maps the k-points of the save directory (full mesh or irreducible
+!> wedge) onto it.
 module bee_qe_save
    use iso_c_binding, only: c_int, c_int64_t, c_double
    use bee_kinds
@@ -20,8 +21,7 @@ module bee_qe_save
    use bee_hdf5
    implicit none
    private
-   public :: qe_save_read, qe_read_wfc, kmesh_crystal, check_full_mesh, &
-             k_cart_to_crystal
+   public :: qe_save_read, qe_read_wfc, kmesh_crystal, k_cart_to_crystal
 
    type, public :: qe_save
       character(len=256) :: dir = ' '
@@ -33,7 +33,12 @@ module bee_qe_save
       logical  :: lsda = .false., noncolin = .false., gamma_only = .false.
       real(dp) :: nelec = 0.0_dp
       integer  :: mp(3) = 0, mp_shift(3) = 0  !< Monkhorst-Pack mesh (0 = list)
-      integer  :: nsym = 0
+      integer  :: nsym = 0                !< crystal symmetries used by pw.x
+      real(dp), allocatable :: srot(:,:,:) !< their matrices, as in the file
+      real(dp), allocatable :: sft(:,:)    !< fractional translations (crystal)
+      integer  :: nat = 0
+      real(dp), allocatable :: tau(:,:)   !< atomic positions (bohr), Cartesian
+      character(len=8), allocatable :: atm(:)  !< species of each atom
       character(len=4) :: wfc_ext = ' '   !< 'hdf5' or 'dat'
       real(dp), allocatable :: xk(:,:)    !< k-points (1/bohr), Cartesian
       real(dp), allocatable :: wk(:)      !< weights as in QE (sum 2 or 1)
@@ -47,8 +52,8 @@ contains
       character(len=*), intent(in)  :: dir
       type(qe_save),    intent(out) :: s
       character(len=:), allocatable :: x
-      character(len=:), allocatable :: c, open_tag
-      integer :: p, p0, ik, nbe, j
+      character(len=:), allocatable :: c, open_tag, v
+      integer :: p, p0, ik, nbe, j, q
       real(dp) :: tpiba
       real(dp), allocatable :: e(:)
       logical :: ex
@@ -62,6 +67,14 @@ contains
       p = p0
       call get_tag(x, 'atomic_structure', p, c, open_tag)
       s%alat = real_attr(open_tag, 'alat')
+      s%nat  = int_attr(open_tag, 'nat')
+      allocate(s%tau(3, s%nat), s%atm(s%nat))
+      p = p0
+      do j = 1, s%nat
+         call get_tag(x, 'atom', p, c, open_tag)
+         s%atm(j) = attr_text(open_tag, 'name')
+         read(c, *) s%tau(:,j)
+      end do
       do j = 1, 3
          p = p0
          call get_tag(x, 'a'//achar(48 + j), p, c)
@@ -86,6 +99,21 @@ contains
          call get_tag(x, 'nsym', p, c)
          read(c, *) s%nsym
       end if
+      ! the first nsym <symmetry> elements are the crystal symmetries
+      allocate(s%srot(3,3,s%nsym), s%sft(3,s%nsym))
+      do j = 1, s%nsym
+         call get_tag(x, 'symmetry', p, c)
+         q = 1
+         call get_tag(c, 'rotation', q, v)
+         read(v, *) s%srot(:,:,j)
+         q = 1
+         if (find_tag(c, 'fractional_translation', q)) then
+            call get_tag(c, 'fractional_translation', q, v)
+            read(v, *) s%sft(:,j)
+         else
+            s%sft(:,j) = 0.0_dp
+         end if
+      end do
 
       p = index(x(p0:), '<band_structure>') + p0 - 1
       if (p < p0) call bee_error('qe_save_read', 'no <band_structure> in the XML file')
@@ -252,50 +280,6 @@ contains
          end do
       end do
    end subroutine kmesh_crystal
-
-   !> Check that the k-points of the save directory are exactly the full
-   !> mesh (each mesh point once, modulo reciprocal-lattice vectors, equal
-   !> weights). imesh(ik) is the position of save k-point ik in the
-   !> kmesh_crystal order. Stops with an explanation otherwise.
-   subroutine check_full_mesh(s, mesh, shift, imesh)
-      type(qe_save),        intent(in)  :: s
-      integer,              intent(in)  :: mesh(3), shift(3)
-      integer, allocatable, intent(out) :: imesh(:)
-      real(dp), parameter :: tol = 1.0e-5_dp
-      real(dp) :: kc(3), x(3)
-      integer  :: ik, n(3), nfull
-      integer, allocatable :: seen(:)
-      character(len=64) :: c1, c2
-      nfull = product(mesh)
-      write(c1,'(i0," x ",i0," x ",i0)') mesh
-      write(c2,'(i0)') s%nks
-      if (s%nks /= nfull) call bee_error('check_full_mesh', 'the save '// &
-         'directory has '//trim(c2)//' k-points, the full '//trim(c1)//' mesh'// &
-         ' needs all of them. QE reduced the mesh by symmetry: run the nscf'// &
-         ' with nosym = .true. and noinv = .true. (or use the K_POINTS card'// &
-         ' written by calculation = ''kmesh'')')
-      allocate(imesh(s%nks), seen(nfull))
-      seen = 0
-      do ik = 1, s%nks
-         kc = k_cart_to_crystal(s, s%xk(:,ik))
-         x = kc*mesh - 0.5_dp*shift
-         n = nint(x)
-         if (maxval(abs(x - n)) > tol) then
-            write(c2,'(i0)') ik
-            call bee_error('check_full_mesh', 'k-point '//trim(c2)//' of the'// &
-               ' save directory is not on the '//trim(c1)//' mesh (check k_mesh'// &
-               ' and k_shift)')
-         end if
-         n = modulo(n, mesh)
-         imesh(ik) = (n(1)*mesh(2) + n(2))*mesh(3) + n(3) + 1
-         seen(imesh(ik)) = seen(imesh(ik)) + 1
-      end do
-      if (any(seen /= 1)) call bee_error('check_full_mesh', 'some mesh points'// &
-         ' appear twice in the save directory and others are missing')
-      if (maxval(s%wk) - minval(s%wk) > 1.0e-8_dp*maxval(s%wk)) &
-         call bee_error('check_full_mesh', 'the k-point weights are not all'// &
-         ' equal: the mesh was reduced by symmetry')
-   end subroutine check_full_mesh
 
    ! ---------------------------------------------------------------- XML
 
