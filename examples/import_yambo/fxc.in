@@ -1,0 +1,24 @@
+! BEE input, after bee.in: screened term of the BSE between the exciton pairs
+! and the static f_xc(G,G') that reproduces it. Writes F_kq_W.dat, fxc_bee.bin
+! and pairs.dat. n1, n2, n3, nbnd_file, a1, a2, a3, nk: as printed by bee.in.
+&control
+  calculation = 'fxc_static'
+/
+&system
+  nk = 144, ik_ref = 1, weight_file = 'weight.dat'
+/
+&kernel
+  psi_file = 'psi_grid.dat', psi_format = 'binary', pair_type = 'exciton'
+  n1 = 27, n2 = 27, n3 = 147, nbnd_file = 14
+  iv = 13, ic = 14, n_val = 1, n_cond = 1
+  ! fxc_ng = 1211, w_ng = 123       ! default: BSENGexx and BSENGBlk of the BSE run
+  ! fxc_tol = 1.0d-6                ! singular values kept (BSEChiNqsTol of yambo-fxc)
+  a1 =  3.008632898331, -5.211105346680,  0.0
+  a2 =  3.008632898331,  5.211105346680,  0.0
+  a3 =  0.0, 0.0, 37.794522
+/
+! Next: calculation = 'kernel' with the same &kernel and kernels = 'fxcG vbar',
+! then 'exciton' with epsilon = 1.0, corr_file = 'F_kq_vbar.dat', x_corr = 1.0,
+! pair_file = 'pairs.dat', band_energy_file = 'band_energies.dat' and
+!   kernel_file = 'F_kq_W.dat'       the BSE
+!   kernel_file = 'F_kq_fxcG.dat'    TDDFT with f_xc

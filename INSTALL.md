@@ -72,7 +72,7 @@ found: add its directory to `LD_LIBRARY_PATH` if `bee.x` reports a missing
 `tests/si/si.save` (full mesh) and `tests/si/si_ibz.save` (irreducible
 k-points, unfolded by symmetry and compared with the full mesh), and a
 4 valence x 4 conduction band exciton with epsilon(omega) on both, and imports the Yambo run
-`tests/si/yambo`. Yambo's databases are netCDF-4 files, which the HDF5
+`tests/si/yambo` and builds the static f_xc from it. Yambo's databases are netCDF-4 files, which the HDF5
 library reads: netCDF itself is not needed.
 
 ## 4. Running

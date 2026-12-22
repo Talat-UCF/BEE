@@ -67,6 +67,9 @@ module bee_yambo
       real(dp),    allocatable :: qpg(:,:)   !< |q+G|, cutoff included (ng,nq)
       complex(dp), allocatable :: w(:,:,:)   !< W(G,G',q), Hartree bohr^3
       type(ya_grid) :: bz                    !< the full q grid
+      real(dp),    allocatable :: qpg0(:)    !< |q+G| at the first q, more G vectors
+      !> G vectors of the exchange and of W in the BSE run (0 = not known)
+      integer :: ng_x = 0, ng_w = 0
    end type ya_w
 
 contains
@@ -311,6 +314,7 @@ contains
          call h5_close(f)
          if (n(2) /= w%nq .or. n(3) < w%ng) call bee_error('ya_read_w', &
             'ndb.cutoff does not match ndb.em1s')
+         w%qpg0 = [(x(2*w%nq*(i-1) + 1), i = 1, min(n(3), d%ng))]
          do iq = 1, w%nq
             do i = 1, w%ng
                l = 2*(iq-1 + w%nq*(i-1)) + 1
@@ -327,6 +331,7 @@ contains
                w%qpg(i,iq) = max(norm2(matmul(b, w%q(:,iq) + d%g(:,i))), 1.0e-5_dp)
             end do
          end do
+         w%qpg0 = [(max(norm2(matmul(b, w%q(:,1) + d%g(:,i))), 1.0e-5_dp), i = 1, d%ng)]
       end if
 
       f = h5_open(trim(w_dir)//'/ndb.RIM')
@@ -347,6 +352,14 @@ contains
          if (size(nw) /= 5) call bee_error('ya_read_w', 'ndb.RIM_W: unknown layout')
          if (nw(2) /= 1 .or. nw(3) /= w%nq) call bee_error('ya_read_w', &
             'ndb.RIM_W does not match ndb.em1s (static W expected)')
+      end if
+      ! number of G vectors in the BSE matrix (variables_BS.F), serial layout
+      inquire(file=trim(bse_dir)//'/ndb.BS_Q1_CPU_0', exist=there)
+      if (len_trim(bse_dir) > 0 .and. there) then
+         f = h5_open(trim(bse_dir)//'/ndb.BS_Q1_CPU_0')
+         call h5_read_real(f, 'PARS1', x, n)
+         call h5_close(f)
+         w%ng_x = nint(x(12)); w%ng_w = nint(x(13))
       end if
       if (nr(1) /= w%nq) call bee_error('ya_read_w', 'ndb.RIM does not match ndb.em1s')
 

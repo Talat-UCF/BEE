@@ -42,7 +42,8 @@ module bee_kernels
                           density_nonlocal
    implicit none
    private
-   public :: run_kernels
+   public :: run_kernels, require_bands, pair_index, write_pairs, write_kernel, &
+             pair_densities
 
    integer, parameter :: nknown = 12
    character(len=*), parameter :: known(nknown) = [character(len=8) :: &
@@ -516,9 +517,9 @@ contains
       integer(int32) :: ng4, nq4
       integer(int32), allocatable :: iq4(:), mill(:,:)
       real(dp),    allocatable :: qcrys(:,:), qpg(:,:)
-      complex(dp), allocatable :: fm(:,:), y(:,:), e(:,:), d(:,:)
-      real(dp) :: q0(3), ph
-      integer  :: u, ios, ng, ig, r0, r1, ir, p, mmax(3)
+      complex(dp), allocatable :: fm(:,:), y(:,:)
+      real(dp) :: q0(3)
+      integer  :: u, ios, ng, ig, mmax(3)
 
       open(newunit=u, file=fxcg_file, access='stream', form='unformatted', &
            status='old', action='read', iostat=ios)
@@ -557,31 +558,8 @@ contains
       if (ionode) write(stdout,'(a,i0,a,3i4,a,3es12.4,a)') ' plane-wave kernels: ', &
          ng, ' G vectors (max |m| =', mmax, '), q0 =', q0, ' bohr^-1'
 
-      ! ---- rho_p(G) = <c k|exp(iG.r)|v k>
-      call para_range(1, g%nr, r0, r1)
       allocate(y(ng, n))
-      y = zero
-      if (r1 >= r0) then
-         allocate(e(r0:r1, ng))
-         do ig = 1, ng
-            do ir = r0, r1
-               ph = 2.0_dp*pi*dot_product(real(mill(:,ig), dp), g%frac(:,ir))
-               e(ir, ig) = cmplx(cos(ph), -sin(ph), dp)         ! exp(-iG.r)
-            end do
-         end do
-         call zgemm('T', 'N', ng, n, r1-r0+1, cmplx(g%dv, 0.0_dp, dp), e, &
-                    r1-r0+1, b(r0,1), g%nr, zero, y, ng)
-         deallocate(e)
-      end if
-      call para_sum(y)
-      y = conjg(y)
-      ! ---- G = 0: i q0 . <c|r|v>
-      allocate(d(3, n))
-      if (ionode) call pair_dipoles(d)
-      call para_bcast(d)
-      do p = 1, n
-         y(1, p) = zi*sum(q0*conjg(d(:,p)))
-      end do
+      call pair_densities(g, n, b, int(mill), q0, y)
 
       if (do_fxc) call contract('fxcG')
       if (do_vbar) then
@@ -634,35 +612,72 @@ contains
          end if
          call write_kernel(name, f)
       end subroutine contract
+   end subroutine gspace_kernels
 
-      !> d(:,p) = <v k|r|c k> (bohr) of pair p from dipole_file: for each k,
-      !> n, m (nbnd_file bands) three lines "(re,im)" = <n|r|m>_x,y,z
-      subroutine pair_dipoles(d)
-         complex(dp), intent(out) :: d(:,:)
-         complex(dp), allocatable :: dk(:,:,:)
-         complex(dp) :: z
-         integer :: ud, k, nb, mb, j, jv, jc
-         allocate(dk(3, nbnd_file, nbnd_file))
-         ud = open_old(dipole_file)
-         do k = 1, nk
-            do nb = 1, nbnd_file
-               do mb = 1, nbnd_file
-                  do j = 1, 3
-                     read(ud, *, iostat=ios) z
-                     if (ios /= 0) call bee_error('gspace_kernels', trim(dipole_file)// &
-                        ' is shorter than nk x nbnd_file^2 x 3 lines')
-                     dk(j, mb, nb) = z
-                  end do
-               end do
+   !> rho_p(G) = <c k|exp(iG.r)|v k> = dV sum_r conj(B(r,p)) exp(iG.r) of the
+   !> exciton pairs for the G vectors mill (r split over ranks). The first one
+   !> is G = 0, where rho_p = i q0 . <c|r|v>, from dipole_file.
+   subroutine pair_densities(g, n, b, mill, q0, y)
+      type(qe_grid), intent(in)  :: g
+      integer,       intent(in)  :: n, mill(:,:)
+      complex(dp),   intent(in)  :: b(g%nr, n)
+      real(dp),      intent(in)  :: q0(3)
+      complex(dp),   intent(out) :: y(size(mill,2), n)
+      complex(dp), allocatable :: e(:,:), d(:,:)
+      real(dp) :: ph
+      integer  :: ng, ig, r0, r1, ir, p
+      ng = size(mill, 2)
+      call para_range(1, g%nr, r0, r1)
+      y = zero
+      if (r1 >= r0) then
+         allocate(e(r0:r1, ng))
+         do ig = 1, ng
+            do ir = r0, r1
+               ph = 2.0_dp*pi*dot_product(real(mill(:,ig), dp), g%frac(:,ir))
+               e(ir, ig) = cmplx(cos(ph), -sin(ph), dp)         ! exp(-iG.r)
             end do
-            do jv = 1, n_val
-               do jc = 1, n_cond
-                  d(:, pair_index(k, jv, jc)) = dk(:, ic+jc-1, iv-n_val+jv)
+         end do
+         call zgemm('T', 'N', ng, n, r1-r0+1, cmplx(g%dv, 0.0_dp, dp), e, &
+                    r1-r0+1, b(r0,1), g%nr, zero, y, ng)
+         deallocate(e)
+      end if
+      call para_sum(y)
+      y = conjg(y)
+      allocate(d(3, n))
+      if (ionode) call pair_dipoles(d)
+      call para_bcast(d)
+      do p = 1, n
+         y(1, p) = zi*sum(q0*conjg(d(:,p)))
+      end do
+   end subroutine pair_densities
+
+   !> d(:,p) = <v k|r|c k> (bohr) of pair p from dipole_file: for each k,
+   !> n, m (nbnd_file bands) three lines "(re,im)" = <n|r|m>_x,y,z
+   subroutine pair_dipoles(d)
+      complex(dp), intent(out) :: d(:,:)
+      complex(dp), allocatable :: dk(:,:,:)
+      complex(dp) :: z
+      integer :: ud, ios, k, nb, mb, j, jv, jc
+      allocate(dk(3, nbnd_file, nbnd_file))
+      ud = open_old(dipole_file)
+      do k = 1, nk
+         do nb = 1, nbnd_file
+            do mb = 1, nbnd_file
+               do j = 1, 3
+                  read(ud, *, iostat=ios) z
+                  if (ios /= 0) call bee_error('pair_dipoles', trim(dipole_file)// &
+                     ' is shorter than nk x nbnd_file^2 x 3 lines')
+                  dk(j, mb, nb) = z
                end do
             end do
          end do
-         close(ud)
-      end subroutine pair_dipoles
-   end subroutine gspace_kernels
+         do jv = 1, n_val
+            do jc = 1, n_cond
+               d(:, pair_index(k, jv, jc)) = dk(:, ic+jc-1, iv-n_val+jv)
+            end do
+         end do
+      end do
+      close(ud)
+   end subroutine pair_dipoles
 
 end module bee_kernels

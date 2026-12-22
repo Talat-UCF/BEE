@@ -23,7 +23,8 @@ module bee_input
                       qe_save_dir, k_mesh, k_shift, write_psi, write_dipole, &
                       write_density, psi_format, kpoints_file, fxcg_file,  &
                       yambo_save, yambo_qp_file, yambo_w_dir, yambo_bse_dir, &
-                      yambo_ng_pair, w_screened_file
+                      yambo_ng_pair, w_screened_file, fxc_ng, w_ng, &
+                      fxc_tol, optical_q
    namelist /casida/  kernel_file, corr_file, w_file, kernel_scale,       &
                       epsilon, x_corr, epsilon_ee, ee_spin_factor,         &
                       exciton_energy, weighting, herm_tol, write_vectors,  &
@@ -152,14 +153,14 @@ contains
    subroutine set_defaults_and_check()
       integer :: i
       select case (calculation)
-      case ('kernel', 'exciton', 'trion', 'density')
+      case ('kernel', 'exciton', 'trion', 'density', 'fxc_static')
          call require(nk > 0, '&system nk must be > 0')
          if (ik_ref == 0) ik_ref = nk
          call require(ik_ref >= 1 .and. ik_ref <= nk, 'ik_ref out of range')
       end select
 
       select case (calculation)
-      case ('kernel', 'density')
+      case ('kernel', 'density', 'fxc_static')
          call keyword(pair_type, 'pair_type', [character(8) :: 'trion', 'exciton'])
          call keyword(xc_form, 'xc_form', [character(8) :: 'standard', 'legacy'])
          call keyword(density_source, 'density_source', [character(8) :: 'file', 'psi'])
@@ -190,7 +191,16 @@ contains
             if (nbnd_file == 0) nbnd_file = max(iv, ic + n_cond - 1, n_occ)
             call require(nbnd_file >= n_occ, 'nbnd_file < n_occ')
          end if
-         if (calculation == 'kernel') then
+         if (calculation == 'fxc_static') then
+            call require(pair_type == 'exciton', 'fxc_static needs pair_type = ''exciton''')
+            call require(fxc_ng >= 0 .and. w_ng >= 0, 'fxc_ng and w_ng must be >= 0')
+            call require(fxc_tol > 0.0_dp .and. fxc_tol < 1.0_dp, &
+                         'fxc_tol must be between 0 and 1')
+            call require(sum(optical_q**2) > 0.0_dp, 'optical_q must not be 0')
+            call require(to_lower(adjustl(psi_phase)) == 'bloch', &
+                         'fxc_static needs the states of psi_phase = ''bloch''')
+         end if
+         if (calculation == 'kernel' .or. calculation == 'fxc_static') then
             if (nbnd_file == 0) nbnd_file = max(iv, ic + n_cond - 1, g_bands(2))
             call require(nbnd_file >= g_bands(2), 'nbnd_file < g_bands(2)')
             if (len_trim(pair_file) == 0) pair_file = 'pairs.dat'
@@ -334,7 +344,7 @@ contains
       write(stdout,'(a)') ' ===== input parameters (after defaults) ====='
       write(stdout, nml=control)
       select case (calculation)
-      case ('kernel', 'density')
+      case ('kernel', 'density', 'fxc_static')
          write(stdout, nml=system); write(stdout, nml=kernel)
       case ('psi', 'dipole', 'import', 'import_yambo', 'kmesh')
          write(stdout, nml=kernel)

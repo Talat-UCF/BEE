@@ -22,6 +22,8 @@ module bee_variables
    !>             density_file, weights, energies (one run; default route)
    !> 'import_yambo': the same files from a Yambo run (wavefunctions, GW
    !>             energies, dipoles) and the screened interaction W
+   !> 'fxc_static': screened term of the BSE between exciton pairs and the static
+   !>             f_xc(G,G') that reproduces it, from the files of 'import_yambo'
    !> 'kmesh'   : K_POINTS card of the full k-point mesh (QE nscf without symmetry)
    !> 'psi'     : psi_file on the real-space grid from QE's pwfn.data
    !> 'dipole'  : dipole_file (interband dipole matrix) from QE's pwfn.data
@@ -129,6 +131,14 @@ module bee_variables
    !> on the default grid (n1 = n2 = n3 = 0); 0 = all those of the states
    integer  :: yambo_ng_pair = 0
    character(len=len_path) :: w_screened_file = 'W_yambo.bin' !< W(q,G,G')
+   ! calculation = 'fxc_static': f_xc(G,G') whose matrix elements between
+   ! exciton pairs are the screened term of the BSE (see bee_fxc_static.f90),
+   ! from psi_file, dipole_file and w_screened_file; writes fxcg_file
+   integer  :: fxc_ng = 0        !< G vectors of f_xc; 0 = the exchange cutoff of the BSE run
+   integer  :: w_ng   = 0        !< G vectors of W; 0 = those of the BSE run
+   real(dp) :: fxc_tol = 1.0e-6_dp  !< singular values of the pair functions
+   !> kept, relative to the largest
+   real(dp) :: optical_q(3) = [1.0e-5_dp, 0.0_dp, 0.0_dp]  !< q -> 0 (bohr^-1, Cartesian)
 
    ! ============================================================ &casida
    character(len=len_path) :: kernel_file = 'F_tr_kq_LR.dat' !< e-h kernel

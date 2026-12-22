@@ -103,9 +103,10 @@ tests/*/*/Eq0
 tests/*/*/vectors
 tests/*/*/epsilon_*
 tests/*/*/W_yambo.bin
+tests/*/*/fxc_bee.bin
+examples/import_yambo/*.bin
 examples/import_yambo/*.dat
 examples/import_yambo/energy
-examples/import_yambo/W_yambo.bin
 tests/si/ibz/pairs/
 # ---- LaTeX
 docs/*.aux

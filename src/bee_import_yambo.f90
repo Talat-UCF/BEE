@@ -234,7 +234,11 @@ contains
    !>   int32 star(11,nqbz): for each q of the full grid its irreducible q, 1 if
    !>   it is reached through time reversal (else 0), and the symmetry S on
    !>   crystal coordinates (3x3, first index fastest),
-   !>   complex128 W(ng,ng,nq): W(G,G',q), Hartree bohr^3.
+   !>   complex128 W(ng,ng,nq): W(G,G',q), Hartree bohr^3,
+   !>   and for calculation = 'fxc_static': 'PAIRDATA', int32 nk, ng0, ng_x, ng_w,
+   !>   real64 k(3,nk) (crystal coordinates, order of psi_file), int32 mill0(3,ng0),
+   !>   real64 qpg0(ng0) (|q+G| at the first q); ng_x, ng_w: G vectors in the exchange
+   !>   and in W of the BSE run (0 = not known).
    !> The other q follow from W(S G, S G', S q) = W(G, G', q), transposed in
    !> G, G' if S goes with time reversal. With rho_ij(q+G) = <i k|exp(i(q+G)r)|j k-q>
    !>   <c k, v' k-q|W|v k, c' k-q> = 1/(V N_k) sum_GG' rho_cc'(q+G) W(G,G',q) rho_vv'(q+G')^*
@@ -252,6 +256,10 @@ contains
                   int(d%s(:,:,w%bz%sym(i)), i4)
       end do
       write(u) w%w
+      write(u) 'PAIRDATA', int([nk, size(w%qpg0), w%ng_x, w%ng_w], i4)
+      write(u) d%bz%x
+      write(u) int(d%g(:,1:size(w%qpg0)), i4)
+      write(u) w%qpg0
       close(u)
       write(stdout,'(a,i0,a,i0,a,i0,a)') ' written '//trim(w_screened_file)//' (static W: ', &
          w%nq, ' irreducible q, ', w%bz%n, ' in the full grid, ', w%ng, ' G vectors)'

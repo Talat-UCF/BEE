@@ -303,6 +303,33 @@ The default grid, $n_i=2m_i+p_i+1$ ($m_i$ the largest Miller index of the
 states, $p_i$ that of the first \code{yambo\_ng\_pair} $\mathbf G$ vectors),
 gives $\langle c|e^{i\mathbf G\cdot\br}|v\rangle$ exactly for those
 $\mathbf G$.
+\item[\code{run\_fxc\_static}] \code{calculation='fxc\_static'} (module
+\code{bee\_fxc\_static}), from \code{psi\_file}, \code{dipole\_file} and
+\code{w\_screened\_file} of \code{import\_yambo}. For exciton pairs
+$p=(\bk,v,c)$, $p'=(\bk',v',c')$ and $\bq=\bk-\bk'$, the screened term of the
+BSE is
+\[
+F_W(p,p')=-\frac{1}{2\Omega}\Big[\sum_{\mathbf G\mathbf G'}
+\langle c\bk|e^{i(\bq+\mathbf G)\cdot\br}|c'\bk'\rangle
+W_{\mathbf G\mathbf G'}(\bq)
+\langle v\bk|e^{i(\bq+\mathbf G')\cdot\br}|v'\bk'\rangle^*\Big]^*
+\]
+(the weights $2/n_k$ are applied by \code{exciton}). With
+$\rho_p(\mathbf G)=\langle c\bk|e^{i\mathbf G\cdot\br}|v\bk\rangle$, the kernel
+$f_{xc}(\mathbf G,\mathbf G')$ is the solution of
+$\rho^\dagger f_{xc}\,\rho/\Omega=F_W$: with the singular value decomposition
+$\rho=UsZ^\dagger$,
+\[
+f_{xc}=\Omega\,U s^{-1}\,(Z^\dagger F_W Z)\,s^{-1}U^\dagger ,
+\]
+without the singular values below \code{fxc\_tol} times the largest. If none
+is dropped, TDDFT (Tamm--Dancoff) with this kernel has the exciton energies
+of the BSE; otherwise pairs with almost no density are out of its reach, and
+the part of $F_W$ that is lost is printed.
+Only one of $F_W(p,p')$ and $F_W(p',p)^*$ is computed. They are equal except
+for the finite list of $\mathbf G$ in $W$, which is not the same around $\bq$
+and $-\bq$; Yambo makes the same choice in its own order of the pairs, so with
+several bands the two matrices can differ by this small amount.
 \item[\code{run\_kmesh}] \code{calculation='kmesh'}: writes the
 \code{K\_POINTS crystal} card of the full mesh (weights 1) for an nscf
 run without symmetry.

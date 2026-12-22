@@ -1,0 +1,19 @@
+! Regression test (after import.in): screened term of the BSE and static f_xc
+! of the pairs (band 4 -> band 5, 64 k-points) of the Yambo run of Si. The run
+! has no BSE, so the G vectors are set here. 62 of the 64 pair functions are
+! independent: the kernel fxcG (kernel.in) must differ from F_kq_W.dat by the
+! part that this run prints as lost.
+&control
+  calculation = 'fxc_static'
+/
+&system
+  nk = 64, ik_ref = 1, weight_file = 'weight.dat'
+/
+&kernel
+  psi_file = 'psi_grid.dat', psi_format = 'binary', pair_type = 'exciton'
+  n1 = 15, n2 = 15, n3 = 15, nbnd_file = 8, iv = 4, ic = 5
+  fxc_ng = 137, w_ng = 15
+  a1 = -5.1, 0.0, 5.1
+  a2 =  0.0, 5.1, 5.1
+  a3 = -5.1, 5.1, 0.0
+/

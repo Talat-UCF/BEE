@@ -82,13 +82,13 @@ SRCS := bee_kinds.f90 bee_parallel.F90 bee_variables.f90 bee_io.f90  \
         bee_input.f90 bee_qe.f90 bee_hdf5.F90 bee_qe_save.f90         \
         bee_symmetry.f90 bee_xc.f90 bee_density.f90 bee_import.f90    \
         bee_yambo.f90 bee_import_yambo.f90                            \
-        bee_kernels.f90 bee_casida.f90 bee_dmft.f90 bee_fxc.f90       \
+        bee_kernels.f90 bee_fxc_static.f90 bee_casida.f90 bee_dmft.f90 bee_fxc.f90       \
         bee_fft.f90 bee_tddft.f90 bee.f90
 OBJS := $(addprefix $(OBJDIR)/,$(addsuffix .o,$(basename $(SRCS))))
 
 CHECKS := check-trion
 ifeq ($(HDF5),yes)
-  CHECKS += check-import check-unfold check-pairs check-yambo
+  CHECKS += check-import check-unfold check-pairs check-yambo check-fxc
 endif
 
 .PHONY: all clean check check-trion check-import check-unfold
@@ -126,6 +126,8 @@ $(OBJDIR)/bee_import_yambo.o: $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_qe.o \
                            $(OBJDIR)/bee_yambo.o $(OBJDIR)/bee_density.o
 $(OBJDIR)/bee_kernels.o:   $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_qe.o $(OBJDIR)/bee_xc.o \
                            $(OBJDIR)/bee_density.o
+$(OBJDIR)/bee_fxc_static.o: $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_qe.o \
+                           $(OBJDIR)/bee_kernels.o
 $(OBJDIR)/bee_casida.o:    $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_qe.o
 $(OBJDIR)/bee_dmft.o:      $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_io.o
 $(OBJDIR)/bee_fxc.o:       $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_io.o
@@ -133,7 +135,7 @@ $(OBJDIR)/bee_fft.o:       $(OBJDIR)/bee_kinds.o
 $(OBJDIR)/bee_tddft.o:     $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_io.o $(OBJDIR)/bee_fft.o \
                            $(OBJDIR)/bee_qe.o
 $(OBJDIR)/bee.o:           $(OBJDIR)/bee_input.o $(OBJDIR)/bee_kernels.o $(OBJDIR)/bee_import.o \
-                           $(OBJDIR)/bee_import_yambo.o \
+                           $(OBJDIR)/bee_import_yambo.o $(OBJDIR)/bee_fxc_static.o \
                            $(OBJDIR)/bee_casida.o $(OBJDIR)/bee_dmft.o $(OBJDIR)/bee_fxc.o \
                            $(OBJDIR)/bee_density.o $(OBJDIR)/bee_tddft.o
 
@@ -207,6 +209,22 @@ check-yambo: $(TARGET)
 > @echo " import of the Yambo run tests/si/yambo (8 k-points, unfolded):"
 > @cd tests/si/yambo && $(RUN) ../../../$(TARGET) import.in > import.out
 > @bash tests/compare_yambo.sh tests/si/yambo
+
+# Screened term of the BSE and static f_xc of the same run: rank, the part of
+# the screened term that f_xc loses (printed by fxc_static) against the
+# difference of the two kernel files, and the BSE energies (Eq0.ref)
+CHECK_FXC = awk 'FILENAME ~ /fxc.out/ {if(/rank/) r=$$5; if(/misses/) l=$$NF; next} \
+          {gsub(/[(),]/," "); n=split($$0,x," "); d+=(x[3]-x[7])^2+(x[4]-x[8])^2; a+=x[3]^2+x[4]^2} \
+          END {m=sqrt(d/a); printf "   rank %d, lost part %.4f, from the kernel files %.4f\n",r,l,m; \
+          if(r!=62 || l==0 || (m/l-1)^2>1e-6){print "   TEST FAILED"; exit 1} else print "   TEST PASSED"}'
+
+check-fxc: check-yambo
+> @echo " screened term of the BSE and static f_xc (tests/si/yambo, 64 pairs):"
+> @cd tests/si/yambo && for i in fxc kernel exciton; do \
+     $(RUN) ../../../$(TARGET) $$i.in > $$i.out || exit 1; done
+> @cd tests/si/yambo && paste -d' ' F_kq_W.dat F_kq_fxcG.dat > compare.dat && \
+     $(CHECK_FXC) fxc.out compare.dat
+> @paste tests/si/yambo/Eq0 tests/si/yambo/Eq0.ref | $(COMPARE)
 
 clean:
 > rm -rf $(OBJDIR) $(BINDIR)
