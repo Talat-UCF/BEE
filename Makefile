@@ -8,6 +8,8 @@
 #  make BUILD=debug           checks, traceback, no optimisation
 #  make HDF5=yes              read QE save directories written in HDF5
 #                             (HDF5_LIBS="-L<dir> -lhdf5" if not found)
+#  make SCALAPACK=yes         parallel solver for all states (solver =
+#                             'scalapack'); needs MPI=yes
 #  make check                 build and run the regression test
 #  make check RUN="mpirun -np 2"   same, with 2 MPI processes
 #  make clean
@@ -21,6 +23,7 @@ MPI      ?= yes
 BUILD    ?= release
 RUN      ?=
 HDF5     ?= no
+SCALAPACK ?= no
 
 SRCDIR := src
 OBJDIR := build
@@ -31,13 +34,23 @@ ifeq ($(COMPILER),intel)
   MODFLAG        := -module $(OBJDIR)
   FFLAGS_release := -O2 -fp-model precise -heap-arrays
   FFLAGS_debug   := -O0 -g -traceback -check all -fpe0 -warn all -heap-arrays
-  LAPACK         ?= -qmkl=sequential
+  ifeq ($(SCALAPACK),yes)
+    LAPACK       ?= -L$(MKLROOT)/lib/intel64 -L$(MKLROOT)/lib -lmkl_scalapack_lp64 \
+                    -lmkl_intel_lp64 -lmkl_sequential -lmkl_core \
+                    -lmkl_blacs_intelmpi_lp64 -lpthread -lm -ldl
+  else
+    LAPACK       ?= -qmkl=sequential
+  endif
 else ifeq ($(COMPILER),gnu)
   MODFLAG        := -J$(OBJDIR)
   FFLAGS_release := -O2
   FFLAGS_debug   := -O0 -g -fbacktrace -fcheck=all \
                     -ffpe-trap=invalid,zero,overflow -Wall
-  LAPACK         ?= -llapack -lblas
+  ifeq ($(SCALAPACK),yes)
+    LAPACK       ?= -lscalapack-openmpi -llapack -lblas
+  else
+    LAPACK       ?= -llapack -lblas
+  endif
 else
   $(error COMPILER must be intel or gnu)
 endif
@@ -61,6 +74,12 @@ CPPFLAGS :=
 ifeq ($(MPI),yes)
   CPPFLAGS += -DBEE_MPI
 endif
+ifeq ($(SCALAPACK),yes)
+  ifneq ($(MPI),yes)
+    $(error SCALAPACK=yes needs MPI=yes)
+  endif
+  CPPFLAGS += -DBEE_SCALAPACK
+endif
 # HDF5: only the C library is used (no Fortran modules), so any libhdf5
 # >= 1.10 works with either compiler
 ifeq ($(HDF5),yes)
@@ -81,16 +100,18 @@ endif
 SRCS := bee_kinds.f90 bee_parallel.F90 bee_variables.f90 bee_io.f90  \
         bee_input.f90 bee_qe.f90 bee_hdf5.F90 bee_qe_save.f90         \
         bee_symmetry.f90 bee_xc.f90 bee_density.f90 bee_import.f90    \
+        bee_fft.f90 bee_pairs.f90 bee_matrix.f90 bee_solver.F90       \
         bee_kernels.f90 bee_casida.f90 bee_dmft.f90 bee_fxc.f90       \
-        bee_fft.f90 bee_tddft.f90 bee.f90
+        bee_tddft.f90 bee.f90
 OBJS := $(addprefix $(OBJDIR)/,$(addsuffix .o,$(basename $(SRCS))))
 
 CHECKS := check-trion
 ifeq ($(HDF5),yes)
-  CHECKS += check-import check-unfold check-pairs check-poles
+  CHECKS += check-import check-unfold check-pairs check-solvers check-poles
 endif
 
-.PHONY: all clean check check-trion check-import check-unfold check-pairs check-poles
+.PHONY: all clean check check-trion check-import check-unfold check-pairs \
+        check-solvers check-poles
 
 all: $(TARGET)
 
@@ -121,8 +142,13 @@ $(OBJDIR)/bee_import.o:    $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_qe.o \
                            $(OBJDIR)/bee_qe_save.o $(OBJDIR)/bee_symmetry.o \
                            $(OBJDIR)/bee_density.o
 $(OBJDIR)/bee_kernels.o:   $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_qe.o $(OBJDIR)/bee_xc.o \
-                           $(OBJDIR)/bee_density.o
-$(OBJDIR)/bee_casida.o:    $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_qe.o
+                           $(OBJDIR)/bee_density.o $(OBJDIR)/bee_pairs.o \
+                           $(OBJDIR)/bee_matrix.o
+$(OBJDIR)/bee_pairs.o:     $(OBJDIR)/bee_qe.o $(OBJDIR)/bee_fft.o
+$(OBJDIR)/bee_matrix.o:    $(OBJDIR)/bee_io.o
+$(OBJDIR)/bee_solver.o:    $(OBJDIR)/bee_matrix.o
+$(OBJDIR)/bee_casida.o:    $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_qe.o \
+                           $(OBJDIR)/bee_matrix.o $(OBJDIR)/bee_solver.o
 $(OBJDIR)/bee_dmft.o:      $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_io.o
 $(OBJDIR)/bee_fxc.o:       $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_io.o
 $(OBJDIR)/bee_fft.o:       $(OBJDIR)/bee_kinds.o
@@ -195,6 +221,15 @@ check-pairs: check-unfold
           tests/si/pairs/exciton.out
 > @$(CHECK_PAIRS) tests/si/pairs/Eq0 tests/si/ibz/pairs/Eq0 \
           tests/si/pairs/epsilon_0 tests/si/ibz/pairs/epsilon_0
+
+# Binary kernel file and iterative solver (20 lowest states, epsilon by
+# Lanczos) against the text kernel and LAPACK of check-pairs
+check-solvers: check-pairs
+> @echo " binary kernel and iterative solver against LAPACK (Si, 1024 pairs):"
+> @cd tests/si/solvers && $(RUN) $(CURDIR)/$(TARGET) kernel.in > kernel.out
+> @cd tests/si/solvers && $(RUN) $(CURDIR)/$(TARGET) exciton.in > exciton.out
+> @$(CHECK_PAIRS) tests/si/pairs/Eq0 tests/si/solvers/Eq0 \
+          tests/si/pairs/epsilon_0 tests/si/solvers/epsilon_0
 
 # Frequency-dependent f_xc in pole form: poles_to_bee.py must reproduce the
 # 1s of a synthetic BSE; on the Si pairs (synthetic kernel) the lowest state

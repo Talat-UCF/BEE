@@ -5,7 +5,7 @@ module bee_fft
    use bee_kinds
    implicit none
    private
-   public :: fft_radix2, next_pow2, time_to_frequency
+   public :: fft_radix2, next_pow2, time_to_frequency, fft_many
 
 contains
 
@@ -54,6 +54,47 @@ contains
          len2 = 2*len2
       end do
    end subroutine fft_radix2
+
+   !> nv simultaneous DFTs of length n = 2^m along the second index:
+   !>   a(i,j) <- sum_l a(i,l) exp(isign * 2 pi i (j-1)(l-1) / n)
+   !> (Stockham autosort, no bit reversal; w is work space).
+   subroutine fft_many(a, w, nv, n, isign)
+      integer,     intent(in)    :: nv, n, isign
+      complex(dp), intent(inout) :: a(nv,0:n-1), w(nv,0:n-1)
+      integer     :: half, l, s, j, k
+      logical     :: in_a
+      real(dp)    :: c, si
+      if (iand(n, n - 1) /= 0) error stop 'fft_many: length is not 2^m'
+      half = n/2
+      l = half; s = 1; in_a = .true.
+      do while (l >= 1)
+         do j = 0, l - 1
+            c = cos(pi*j/l); si = isign*sin(pi*j/l)
+            do k = 0, s - 1
+               if (in_a) then
+                  call butterfly(a(1,k+j*s), a(1,k+j*s+half), w(1,k+2*j*s), w(1,k+2*j*s+s))
+               else
+                  call butterfly(w(1,k+j*s), w(1,k+j*s+half), a(1,k+2*j*s), a(1,k+2*j*s+s))
+               end if
+            end do
+         end do
+         in_a = .not. in_a
+         l = l/2; s = 2*s
+      end do
+      if (.not. in_a) a = w
+   contains
+      subroutine butterfly(x, y, p, q)
+         complex(dp), intent(in)  :: x(nv), y(nv)
+         complex(dp), intent(out) :: p(nv), q(nv)
+         real(dp) :: dr, di
+         integer  :: i
+         do i = 1, nv
+            dr = real(x(i)) - real(y(i)); di = aimag(x(i)) - aimag(y(i))
+            p(i) = x(i) + y(i)
+            q(i) = cmplx(dr*c - di*si, dr*si + di*c, dp)
+         end do
+      end subroutine butterfly
+   end subroutine fft_many
 
    !> F(w_j) = dt sum_l f(t_l) exp(i w_j t_l), w_j = 2 pi j/(n_pad dt),
    !> j = 0..n_pad/2, with the signal zero-padded to a power of 2 and an

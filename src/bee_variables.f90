@@ -116,6 +116,11 @@ module bee_variables
    !> about 4 times smaller and much faster; read by every later step)
    character(len=8) :: psi_format = 'text'
    character(len=len_path) :: kpoints_file = 'kpoints.dat'
+   !> kernel files: 'text' (lines "i j (re,im)"), 'binary' (stream file),
+   !> 'auto' (text up to 3000 pairs, else binary) or 'factored' (fxcG and
+   !> vbar as y^H M y, a much smaller file for the iterative solver; the
+   !> other kernels as 'auto'). The exciton/trion runs recognise the format
+   character(len=8) :: kernel_format = 'auto'
 
    ! ============================================================ &casida
    character(len=len_path) :: kernel_file = 'F_tr_kq_LR.dat' !< e-h kernel
@@ -137,7 +142,20 @@ module bee_variables
    !>              upper triangle is used, which is not the same problem)
    character(len=16) :: weighting = 'auto'
    real(dp) :: herm_tol = 1.0e-8_dp      !< relative test of K = K^H
+   !> exciton: .false. = full Casida equation with de-excitations (static
+   !> density kernels, no pole_file)
+   logical  :: tamm_dancoff  = .true.
    logical  :: write_vectors = .true.
+   !> 'lapack' (all states, one process), 'scalapack' (all states, parallel;
+   !> make SCALAPACK=yes), 'iterative' (the n_states lowest states and
+   !> epsilon, parallel) or 'auto' (lapack up to 3000 pairs)
+   character(len=16) :: solver = 'auto'
+   integer  :: n_states      = 20          !< lowest states computed ('iterative')
+                                           !< and written to 'vectors'
+   real(dp) :: solver_tol    = 1.0e-5_dp   !< eV, residual |H x - E x|
+   integer  :: max_iter_eig  = 200         !< iterations for the lowest states
+   real(dp) :: epsilon_tol   = 1.0e-3_dp   !< change of Im epsilon / its maximum
+   integer  :: max_lanczos   = 10000       !< Lanczos steps for epsilon
    logical  :: spectra       = .false.   !< absorption_0 / emission_0
    !> 'weighted': sum_k w(k) |X(k)|^2          (BEE definition)
    !> 'coherent': |sum_k sqrt(w(k)) X(k)|^2 / sum_k w(k)  (constant dipole)

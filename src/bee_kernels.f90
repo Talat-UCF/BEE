@@ -41,11 +41,12 @@ module bee_kernels
    use bee_kinds
    use bee_variables
    use bee_parallel
-   use bee_io, only: write_kmatrix, to_lower, open_new, open_old
+   use bee_io, only: to_lower, open_new, open_old
    use bee_qe
    use bee_xc, only: xc_kernel
-   use bee_density, only: density_from_psi, density_derivatives, &
-                          density_nonlocal
+   use bee_density, only: density_derivatives, density_nonlocal
+   use bee_pairs
+   use bee_matrix,  only: write_matrix, write_factors, factors_to_matrix
    implicit none
    private
    public :: run_kernels
@@ -56,7 +57,7 @@ module bee_kernels
         'fxcg', 'vbar', 'poles']
    character(len=*), parameter :: suffix(8) = [character(len=8) :: &
         'localx', 'LDAx', 'GEAx', 'PW91x', 'PBEx', 'corr', 'LR', 'Slater']
-   integer, parameter :: nblk = 64   !< grid rows per DGEMM in nonlocal_kernel
+   integer, parameter :: nblk = 256  !< pairs handled at a time (bee_pairs)
 
    interface
       subroutine zgemm(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
@@ -66,27 +67,21 @@ module bee_kernels
          complex(dp), intent(in) :: alpha, beta, a(lda,*), b(ldb,*)
          complex(dp), intent(inout) :: c(ldc,*)
       end subroutine zgemm
-      subroutine dgemm(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
-         import :: dp
-         character, intent(in) :: ta, tb
-         integer, intent(in) :: m, n, k, lda, ldb, ldc
-         real(dp), intent(in) :: alpha, beta, a(lda,*), b(ldb,*)
-         real(dp), intent(inout) :: c(ldc,*)
-      end subroutine dgemm
    end interface
 
 contains
 
    subroutine run_kernels()
-      type(qe_grid) :: g
+      type(qe_grid)     :: g
+      type(psi_grid)    :: w, wocc
+      type(coulomb_fft) :: coul
       logical :: want(nknown)
-      complex(dp), allocatable :: psib(:,:,:), psi_occ(:,:,:), b(:,:), f(:,:)
-      complex(dp), allocatable :: pc(:,:)
+      complex(dp), allocatable :: psi_occ(:,:,:), f(:,:)
       real(dp),    allocatable :: rho(:), grad(:), lap(:), rho_nl(:,:), wk(:)
-      real(dp),    allocatable :: nl_all(:,:)
-      integer,     allocatable :: shifts(:,:)
-      real(dp) :: c_self, g_onsite
-      integer  :: k, i, r0, r1, np, jv, jc, p
+      real(dp),    allocatable :: nl_all(:,:), v(:), fr(:)
+      integer,     allocatable :: shifts(:,:), home(:,:)
+      real(dp) :: c_self, g_onsite, csl, x
+      integer  :: k, i, r0, r1, np, c0, c1, is, ir, jr
       logical  :: need_pairs
 
       call parse_kernel_list(kernels, want)
@@ -107,41 +102,44 @@ contains
                * g%dv**(5.0_dp/3.0_dp)
 
       np = nk*n_val*n_cond
+      call block_range(np, rank, c0, c1)
       if (need_pairs) then
-         ! psib(:,jv,k)    = valence band iv-n_val+jv        (jv = 1..n_val)
-         ! psib(:,n_val+jc,k) = conduction band ic+jc-1      (jc = 1..n_cond)
-         allocate(psib(g%nr, n_val+n_cond, nk))
-         call read_psi_bands(psi_file, g, nk, nbnd_file, &
-                             [(iv-n_val+i, i = 1, n_val), (ic+i-1, i = 1, n_cond)], psib)
-         allocate(b(g%nr, np), f(np, np))
-         do k = 1, nk
-            do jv = 1, n_val
-               do jc = 1, n_cond
-                  p = pair_index(k, jv, jc)
-                  if (pair_type == 'trion') then
-                     b(:,p) = psib(:,n_val+jc,k)*conjg(psib(:,jv,ik_ref))
-                  else
-                     b(:,p) = psib(:,n_val+jc,k)*conjg(psib(:,jv,k))
-                  end if
-               end do
-            end do
-         end do
-         if (.not. want(9)) deallocate(psib)     ! W needs the bands later
+         ! bands of the pair basis: iv-n_val+1..iv, then ic..ic+n_cond-1; each
+         ! rank keeps its own grid points only
+         w%nv = n_val; w%nc = n_cond
+         if (pair_type == 'trion') w%k_hole = ik_ref
+         call read_psi_grid(psi_file, g, nk, nbnd_file, &
+                            [(iv-n_val+i, i = 1, n_val), (ic+i-1, i = 1, n_cond)], w)
          call write_pairs(g)
          if (ionode) write(stdout,'(a,i0,a,i0,a,i0,a,i0,a)') ' pairs: ', np, &
             ' (', nk, ' k-points x ', n_val, ' valence x ', n_cond, &
             ' conduction bands), listed in '//trim(pair_file)
+         if (ionode .and. w%npol == 2) write(stdout,'(a)') ' spinor wavefunctions:'// &
+            ' pair densities summed over spin'
+         if (ionode) write(stdout,'(a,f9.3,a,f9.3,a)') ' memory per MPI rank: ', &
+            16.0e-9_dp*size(w%psi, kind=i8), ' GB wavefunctions, ', &
+            16.0e-9_dp*np*(c1 - c0 + 1), ' GB per full kernel matrix'
+         call lap_time('wavefunctions read')
       end if
 
       ! ------------------------------------------------ density (if needed)
       if (any(want(2:6)) .or. want(8)) then
          allocate(rho(g%nr), grad(g%nr), lap(g%nr))
          if (density_source == 'psi') then
-            allocate(wk(nk), psi_occ(g%nr, n_occ, nk))
+            allocate(wk(nk))
             call read_weights(weight_file, nk, wk)
-            call read_psi_bands(psi_file, g, nk, nbnd_file, &
-                                [(i, i = 1, n_occ)], psi_occ)
-            call density_from_psi(g, psi_occ, wk, rho)
+            call read_psi_grid(psi_file, g, nk, nbnd_file, [(i, i = 1, n_occ)], wocc)
+            rho = 0.0_dp
+            do k = 1, nk
+               do i = 1, n_occ
+                  do is = 1, wocc%npol
+                     rho(wocc%r0:wocc%r1) = rho(wocc%r0:wocc%r1) &
+                        + wk(k)*(real(wocc%psi(:,is,i,k))**2 + aimag(wocc%psi(:,is,i,k))**2)
+                  end do
+               end do
+            end do
+            call para_sum(rho)
+            deallocate(wocc%psi)
             call density_derivatives(g, rho, grad, lap)
             if (ionode) write(stdout,'(a,f12.6)') &
                ' density from psi_file, electrons in cell =', g%dv*sum(rho)
@@ -149,13 +147,16 @@ contains
             call read_density(density_file, g, rho, grad, lap)
          end if
       end if
-      ! n_nl(r',r): each rank keeps only the columns r of its own rows in
-      ! nonlocal_kernel (same para_range)
+      ! Slater: each rank keeps only the columns r of n_nl(r',r) of its own
+      ! grid points, and turns them into the kernel K(r',r)
       if (want(8)) then
          call para_range(1, g%nr, r0, r1)
          allocate(rho_nl(g%nr, r0:r1))
          if (density_source == 'psi') then
+            allocate(psi_occ(g%nr, n_occ, nk))
+            call read_psi_bands(psi_file, g, nk, nbnd_file, [(i, i = 1, n_occ)], psi_occ)
             call density_nonlocal(g, n_occ, nk, psi_occ, wk, r0, r1, rho_nl)
+            deallocate(psi_occ)
          else
             allocate(nl_all(g%nr, g%nr))
             call read_density_nonloc(density_nonloc_file, g, nl_all)
@@ -163,57 +164,102 @@ contains
             deallocate(nl_all)
          end if
       end if
-      if (allocated(psi_occ)) deallocate(psi_occ)
 
+      allocate(fr(g%nr), f(np, merge(c1 - c0 + 1, 0, need_pairs)))
       ! ---------------------------------------------------- local kernels
       do k = 1, 6
          if (.not. want(k)) cycle
          if (k == 1) then
-            call local_kernel(g, np, b, spread(xc_kernel('local', xc_form, &
-                 1.0_dp, 0.0_dp, 0.0_dp, n_min), 1, g%nr), f)
+            fr = xc_kernel('local', xc_form, 1.0_dp, 0.0_dp, 0.0_dp, n_min)
          else
-            call local_kernel(g, np, b, xc_kernel(trim(known(k)), xc_form, rho, &
-                 grad, lap, n_min), f)
+            fr = xc_kernel(trim(known(k)), xc_form, rho, grad, lap, n_min)
          end if
-         call write_kernel(suffix(k), f)
+         fr = g%dv*fr
+         call assemble_kernel(g, w, .false., np, k_local, fr, 0.0_dp, nblk, f)
+         call write_kernel(suffix(k), np, f)
       end do
 
       ! ------------------------------------------------ non-local kernels
+      !   K(r,r') = sum_R g(r,r')/|r - r' - R|  (R = 0 excluded at r = r')
+      !   + c_self g(r,r) delta(r,r')
       call image_list(shifts)
       if (want(7)) then
-         call nonlocal_kernel(g, np, b, 'lr', shifts, f)
-         f = f - (alpha_lr/(4.0_dp*pi))*c_self*pair_overlap(g, np, b)
-         call write_kernel(suffix(7), f)
+         call coulomb_setup(g, shifts, minimum_image, coul)
+         fr = -(alpha_lr/(4.0_dp*pi))*c_self
+         call assemble_kernel(g, w, .false., np, k_coulomb, fr, &
+                              -(alpha_lr/(4.0_dp*pi))*g%dv**2, nblk, f, coul=coul)
+         call write_kernel(suffix(7), np, f)
       end if
       if (want(8)) then
          if (ionode .and. size(shifts,2) > 1) write(stdout,'(a)') &
             ' note: the Slater kernel uses the home cell only (n(r,r'') is'// &
             ' known there)'
-         call nonlocal_kernel(g, np, b, 'slater', reshape([0,0,0], [3,1]), f, &
-                              rho, rho_nl)
-         g_onsite = -0.5_dp
-         if (xc_form == 'legacy') g_onsite = -2.0_dp
-         f = f + g_onsite*c_self*pair_overlap(g, np, b)
-         call write_kernel(suffix(8), f)
+         csl = -0.5_dp
+         if (xc_form == 'legacy') csl = -2.0_dp
+         do ir = r0, r1
+            do jr = 1, g%nr
+               x = 0.0_dp
+               if (jr /= ir .and. rho(ir) > n_min .and. rho(jr) > n_min) &
+                  x = csl*rho_nl(jr,ir)/(rho(ir)*rho(jr)) &
+                      /grid_distance(g, ir, jr, minimum_image)
+               rho_nl(jr,ir) = x
+            end do
+         end do
+         g_onsite = csl
+         fr = g_onsite*c_self
+         call assemble_kernel(g, w, .false., np, k_matrix, fr, g%dv**2, nblk, f, kmat=rho_nl)
+         deallocate(rho_nl)
+         call write_kernel(suffix(8), np, f)
+      end if
+
+      ! --------------------------------------------- electron-electron W
+      !   V(r) = dV sum_{r'/=r} n_ref(r')/|r-r'| + (c_self/dV) n_ref(r), n_ref the
+      !   density of the second electron (ic, k_ref); W(p,q) = dV sum_r psi_p* V psi_q
+      !   for the electron states psi_p = (c, k). Home cell only (the potential of a
+      !   periodic extra charge is not defined).
+      if (want(9)) then
+         allocate(home(3,1), v(g%nr))
+         home = 0
+         call coulomb_setup(g, home, .false., coul)
+         fr = 0.0_dp
+         do is = 1, w%npol
+            fr(w%r0:w%r1) = fr(w%r0:w%r1) + real(w%psi(:,is,n_val+1,ik_ref))**2 &
+                                          + aimag(w%psi(:,is,n_val+1,ik_ref))**2
+         end do
+         call para_sum(fr)
+         call coulomb_potential(g, coul, fr, v)
+         fr = g%dv*(g%dv*v + (c_self/g%dv)*fr)
+         call assemble_kernel(g, w, .true., np, k_local, fr, 0.0_dp, nblk, f)
+         call write_matrix(w_output_file, np, f, text_format(np))
+         call lap_time('written '//trim(w_output_file))
       end if
 
       ! ------------------------------------- plane-wave kernels (q -> 0)
-      if (any(want(11:13))) call gspace_kernels(g, np, b, want(11), want(12), &
-                                                want(13), f)
-
-      ! --------------------------------------------- electron-electron W
-      if (want(9)) then
-         ! electron states (c, k) in pair order (n_val = 1): column (k-1)*n_cond + jc
-         allocate(pc(g%nr, nk*n_cond))
-         pc = reshape(psib(:, n_val+1:n_val+n_cond, :), [g%nr, nk*n_cond])
-         call ee_kernel(g, nk*n_cond, pc, psib(:,n_val+1,ik_ref), c_self, f)
-         call write_kmatrix(w_output_file, f)
-         if (ionode) write(stdout,'(a)') ' written '//trim(w_output_file)
-      end if
+      if (any(want(11:13))) call gspace_kernels(g, w, np, want(11), want(12), want(13), f)
 
       ! ------------------------------------------ TDDFT interaction G
       if (want(10)) call g_tensor(g)
    end subroutine run_kernels
+
+   !> Kernel matrices as text files ('auto': up to 3000 pairs) or binary.
+   logical function text_format(np)
+      integer, intent(in) :: np
+      text_format = kernel_format == 'text' .or. (kernel_format /= 'binary' .and. np <= 3000)
+   end function text_format
+
+   !> Print a message with the wall time since the previous call.
+   subroutine lap_time(msg)
+      character(len=*), intent(in) :: msg
+      integer(i8), save :: last = -1
+      integer(i8) :: now, rate
+      call system_clock(now, rate)
+      if (last < 0) last = now
+      if (ionode) then
+         write(stdout,'(a,f10.1,a)') ' '//msg//'  (', real(now - last, dp)/real(rate, dp), ' s)'
+         flush(stdout)
+      end if
+      last = now
+   end subroutine lap_time
 
    subroutine require_bands(with_w)
       logical, intent(in) :: with_w
@@ -259,12 +305,12 @@ contains
       close(u)
    end subroutine write_pairs
 
-   subroutine write_kernel(suf, f)
+   subroutine write_kernel(suf, np, f)
       character(len=*), intent(in) :: suf
-      complex(dp),      intent(in) :: f(:,:)
-      call write_kmatrix(trim(kernel_prefix)//trim(suf)//'.dat', f)
-      if (ionode) write(stdout,'(a)') ' written '// &
-         trim(kernel_prefix)//trim(suf)//'.dat'
+      integer,          intent(in) :: np
+      complex(dp),      intent(in) :: f(:,:)      !< columns of this rank
+      call write_matrix(trim(kernel_prefix)//trim(suf)//'.dat', np, f, text_format(np))
+      call lap_time('written '//trim(kernel_prefix)//trim(suf)//'.dat')
    end subroutine write_kernel
 
    !> Lattice shifts R (units of a1, a2, a3) summed in the non-local
@@ -322,136 +368,6 @@ contains
       if (want(10) .and. (g_bands(1) < 1 .or. g_bands(2) < g_bands(1))) &
          call bee_error('parse_kernel_list', 'kernel G needs g_bands = lo, hi')
    end subroutine parse_kernel_list
-
-   !> F(p,q) = dV sum_r conj(B(r,p)) fr(r) B(r,q)   (r split over ranks)
-   subroutine local_kernel(g, n, b, fr, f)
-      type(qe_grid), intent(in)  :: g
-      integer,       intent(in)  :: n
-      complex(dp),   intent(in)  :: b(g%nr, n)
-      real(dp),      intent(in)  :: fr(g%nr)
-      complex(dp),   intent(out) :: f(n, n)
-      integer :: r0, r1, k
-      complex(dp), allocatable :: fb(:,:)
-      call para_range(1, g%nr, r0, r1)
-      f = zero
-      if (r1 >= r0) then
-         allocate(fb(r0:r1, n))
-         do k = 1, n
-            fb(:,k) = fr(r0:r1)*b(r0:r1,k)
-         end do
-         call zgemm('C', 'N', n, n, r1-r0+1, cmplx(g%dv, 0.0_dp, dp), &
-                    b(r0,1), g%nr, fb, r1-r0+1, zero, f, n)
-      end if
-      call para_sum(f)
-   end subroutine local_kernel
-
-   !> sum_r conj(B(r,p)) B(r,q)
-   function pair_overlap(g, n, b) result(s)
-      type(qe_grid), intent(in) :: g
-      integer,       intent(in) :: n
-      complex(dp),   intent(in) :: b(g%nr, n)
-      complex(dp) :: s(n, n)
-      integer :: r0, r1
-      call para_range(1, g%nr, r0, r1)
-      s = zero
-      if (r1 >= r0) call zgemm('C', 'N', n, n, r1-r0+1, (1.0_dp, 0.0_dp), &
-                               b(r0,1), g%nr, b(r0,1), g%nr, zero, s, n)
-      call para_sum(s)
-   end function pair_overlap
-
-   !> Off-diagonal part of a non-local kernel, rows r split over ranks:
-   !>   K(r,r') = sum_R g(r,r') / |r - r' - R|   (R = 0 excluded at r = r')
-   !>   kind = 'lr'    : g = -alpha_lr/(4 pi)
-   !>   kind = 'slater': g = -n_nl/(2 n n')  (legacy: -2 n_nl/(n n'))
-   !> With minimum_image the nearest image of r' is used instead.
-   !> rho_nl holds the columns r0..r1 of n_nl(r',r) of this rank.
-   subroutine nonlocal_kernel(g, n, b, kind, shifts, f, rho, rho_nl)
-      type(qe_grid),     intent(in)  :: g
-      integer,           intent(in)  :: n
-      complex(dp),       intent(in)  :: b(g%nr, n)
-      character(len=*),  intent(in)  :: kind
-      integer,           intent(in)  :: shifts(:,:)
-      complex(dp),       intent(out) :: f(n, n)
-      real(dp), optional, intent(in) :: rho(:), rho_nl(:,:)
-      real(dp),    allocatable :: kr(:,:), br(:,:), bi(:,:), tr(:,:), ti(:,:)
-      complex(dp), allocatable :: kb(:,:)
-      real(dp) :: gfac, csl
-      integer  :: r0, r1, ir, jr, is, i0, i1, m
-      csl = -0.5_dp
-      if (xc_form == 'legacy') csl = -2.0_dp
-      call para_range(1, g%nr, r0, r1)
-      f = zero
-      if (r1 >= r0) then
-         ! K B for nblk rows at a time: real kernel rows times the real and
-         ! imaginary parts of B (two DGEMMs)
-         allocate(br(g%nr, n), bi(g%nr, n), kr(g%nr, nblk), &
-                  tr(nblk, n), ti(nblk, n), kb(r0:r1, n))
-         br = real(b); bi = aimag(b)
-         do i0 = r0, r1, nblk
-            i1 = min(i0 + nblk - 1, r1)
-            m  = i1 - i0 + 1
-            do ir = i0, i1
-               do jr = 1, g%nr
-                  if (kind == 'lr') then
-                     gfac = -alpha_lr/(4.0_dp*pi)
-                  else if (rho(ir) > n_min .and. rho(jr) > n_min) then
-                     gfac = csl*rho_nl(jr, ir-r0+1)/(rho(ir)*rho(jr))
-                  else
-                     gfac = 0.0_dp
-                  end if
-                  kr(jr, ir-i0+1) = 0.0_dp
-                  if (minimum_image) then
-                     if (jr /= ir) kr(jr, ir-i0+1) = gfac/grid_distance(g, ir, jr, .true.)
-                  else
-                     do is = 1, size(shifts,2)
-                        if (jr == ir .and. all(shifts(:,is) == 0)) cycle
-                        kr(jr, ir-i0+1) = kr(jr, ir-i0+1) &
-                           + gfac/grid_image_distance(g, ir, jr, shifts(:,is))
-                     end do
-                  end if
-               end do
-            end do
-            call dgemm('T', 'N', m, n, g%nr, 1.0_dp, kr, g%nr, br, g%nr, &
-                       0.0_dp, tr, nblk)
-            call dgemm('T', 'N', m, n, g%nr, 1.0_dp, kr, g%nr, bi, g%nr, &
-                       0.0_dp, ti, nblk)
-            kb(i0:i1,:) = cmplx(tr(1:m,:), ti(1:m,:), dp)
-            if (verbosity > 1) write(stdout,'(a,a,i3,a,i10)') &
-               trim(kind), ' rank', rank, ' row', i1
-         end do
-         call zgemm('C', 'N', n, n, r1-r0+1, cmplx(g%dv**2, 0.0_dp, dp), &
-                    b(r0,1), g%nr, kb, r1-r0+1, zero, f, n)
-      end if
-      call para_sum(f)
-   end subroutine nonlocal_kernel
-
-   !> Electron-electron repulsion with a second electron in (ic, k_ref):
-   !> V(r) = dV sum_{r'/=r} n_ref(r')/|r-r'| + (c_self/dV) n_ref(r),
-   !> W(p,q) = dV sum_r psi_p*(r) V(r) psi_q(r) for the electron states
-   !> psi_p = (c, k).  Home cell only (the potential of a periodic extra
-   !> charge is not defined).
-   subroutine ee_kernel(g, n, psi_c, psi_ref, c_self, w)
-      type(qe_grid), intent(in)  :: g
-      integer,       intent(in)  :: n
-      complex(dp),   intent(in)  :: psi_c(g%nr, n), psi_ref(g%nr)
-      real(dp),      intent(in)  :: c_self
-      complex(dp),   intent(out) :: w(n, n)
-      real(dp), allocatable :: nref(:), v(:)
-      integer :: r0, r1, ir, jr
-      allocate(nref(g%nr), v(g%nr))
-      nref = real(psi_ref)**2 + aimag(psi_ref)**2
-      v = 0.0_dp
-      call para_range(1, g%nr, r0, r1)
-      do ir = r0, r1
-         do jr = 1, g%nr
-            if (jr /= ir) v(ir) = v(ir) + nref(jr) &
-                                 / grid_distance(g, ir, jr, .false.)
-         end do
-      end do
-      call para_sum(v)
-      v = g%dv*v + (c_self/g%dv)*nref
-      call local_kernel(g, n, psi_c, v, w)
-   end subroutine ee_kernel
 
    !> G(l,m,a,b,k,p) = dV sum_r psi*_lk psi_mk psi_ap psi*_bp, bands of
    !> g_bands, written as lines "k p l m a b (re,im)" (band numbers as in
@@ -513,21 +429,21 @@ contains
    !> densities and those of the run that produced f.
    !> poles: the section 'POLES001' after the (single, q -> 0) f block of
    !> fxcg_file: npole, wbar(npole) (Hartree), w(ng,npole).
-   subroutine gspace_kernels(g, n, b, do_fxc, do_vbar, do_poles, f)
+   subroutine gspace_kernels(g, w, n, do_fxc, do_vbar, do_poles, f)
       use iso_fortran_env, only: int32
-      type(qe_grid), intent(in)  :: g
-      integer,       intent(in)  :: n
-      complex(dp),   intent(in)  :: b(g%nr, n)
-      logical,       intent(in)  :: do_fxc, do_vbar, do_poles
-      complex(dp),   intent(out) :: f(n, n)    !< work: the kernel matrix
+      type(qe_grid),  intent(in)  :: g
+      type(psi_grid), intent(in)  :: w
+      integer,        intent(in)  :: n
+      logical,        intent(in)  :: do_fxc, do_vbar, do_poles
+      complex(dp),    intent(out) :: f(:,:)    !< work: columns of the kernel matrix
       character(len=8) :: tag
       character(len=16) :: cm
       integer(int32) :: ng4, nq4, npole4
       integer(int32), allocatable :: iq4(:), mill(:,:)
       real(dp),    allocatable :: qcrys(:,:), qpg(:,:), wbar(:)
-      complex(dp), allocatable :: fm(:,:), y(:,:), e(:,:), d(:,:), wv(:,:)
-      real(dp) :: q0(3), ph
-      integer  :: u, ios, ng, ig, r0, r1, ir, p, mmax(3)
+      complex(dp), allocatable :: fm(:,:), y(:,:), d(:,:), wv(:,:)
+      real(dp) :: q0(3)
+      integer  :: u, ios, ng, ig, c0, c1, p, mmax(3)
 
       open(newunit=u, file=fxcg_file, access='stream', form='unformatted', &
            status='old', action='read', iostat=ios)
@@ -582,31 +498,19 @@ contains
       if (ionode) write(stdout,'(a,i0,a,3i4,a,3es12.4,a)') ' plane-wave kernels: ', &
          ng, ' G vectors (max |m| =', mmax, '), q0 =', q0, ' bohr^-1'
 
-      ! ---- rho_p(G) = <c k|exp(iG.r)|v k>
-      call para_range(1, g%nr, r0, r1)
-      allocate(y(ng, n))
-      y = zero
-      if (r1 >= r0) then
-         allocate(e(r0:r1, ng))
-         do ig = 1, ng
-            do ir = r0, r1
-               ph = 2.0_dp*pi*dot_product(real(mill(:,ig), dp), g%frac(:,ir))
-               e(ir, ig) = cmplx(cos(ph), -sin(ph), dp)         ! exp(-iG.r)
-            end do
-         end do
-         call zgemm('T', 'N', ng, n, r1-r0+1, cmplx(g%dv, 0.0_dp, dp), e, &
-                    r1-r0+1, b(r0,1), g%nr, zero, y, ng)
-         deallocate(e)
-      end if
-      call para_sum(y)
-      y = conjg(y)
-      ! ---- G = 0: i q0 . <c|r|v>
+      ! ---- y(G,p) = conj(rho_p(G)), the density of B = conj(psi_v) psi_c, for the
+      ! pairs of this rank
+      call block_range(n, rank, c0, c1)
+      allocate(y(ng, c0:max(c0, c1)))
+      call pair_densities(g, w, n, int(mill), nblk, y)
+      ! ---- G = 0: conj(i q0 . <c|r|v>)
       allocate(d(3, n))
       if (ionode) call pair_dipoles(d)
       call para_bcast(d)
-      do p = 1, n
-         y(1, p) = zi*sum(q0*conjg(d(:,p)))
+      do p = c0, c1
+         y(1, p) = -zi*sum(q0*d(:,p))
       end do
+      call lap_time('pair densities on the G vectors')
 
       if (do_fxc) call contract('fxcG')
       if (do_poles) call pole_couplings()
@@ -620,49 +524,47 @@ contains
 
    contains
 
-      !> F = conj((1/V) y^H fm y), columns split over ranks
+      !> F = (1/V) y^H conj(fm) y  (= conj(rho^H fm rho)/V), written as a
+      !> matrix or, with kernel_format = 'factored', as the two factors
+      !> conj(fm)/V and y
       subroutine contract(name)
          character(len=*), intent(in) :: name
-         complex(dp), allocatable :: t(:,:)
-         real(dp),    allocatable :: ay(:,:), at(:,:), af(:,:), fabs(:)
-         integer :: c0, c1, nc, q
-         real(dp) :: rmax, fd
-         allocate(fabs(n))
-         f = zero; fabs = 0.0_dp
-         call para_range(1, n, c0, c1)
+         complex(dp), allocatable :: t(:,:), m(:,:)
+         real(dp),    allocatable :: at(:,:)
+         integer  :: nc, q, a
+         real(dp) :: s(4), fd, fa
+         real(dp), allocatable :: rat(:)
+         character(len=len_path) :: fname
          nc = c1 - c0 + 1
+         m = conjg(fm)/g%volume
+         allocate(rat(n))
+         rat = 0.0_dp; s = 0.0_dp
          if (nc > 0) then
-            allocate(t(ng, nc), ay(ng, nc), at(ng, nc))
-            call zgemm('N', 'N', ng, nc, ng, (1.0_dp, 0.0_dp), fm, ng, y(1,c0), ng, &
-                       zero, t, ng)
-            call zgemm('C', 'N', n, nc, ng, cmplx(1.0_dp/g%volume, 0.0_dp, dp), y, ng, &
-                       t, ng, zero, f(1,c0), n)
-            allocate(af(ng, ng))
-            af = abs(fm)
-            ay = abs(y(:, c0:c1))
-            call dgemm('N', 'N', ng, nc, ng, 1.0_dp, af, ng, ay, ng, 0.0_dp, at, ng)
+            allocate(t(ng, nc), at(ng, nc))
+            call zgemm('N', 'N', ng, nc, ng, (1.0_dp, 0.0_dp), m, ng, y, ng, zero, t, ng)
+            at = matmul(abs(m), abs(y(:, c0:c1)))
             do q = c0, c1
-               fabs(q) = sum(ay(:, q-c0+1)*at(:, q-c0+1))/g%volume
+               a  = q - c0 + 1
+               fd = abs(sum(conjg(y(:,q))*t(:,a)))
+               fa = sum(abs(y(:,q))*at(:,a))
+               s(1) = s(1) + fa; s(2) = s(2) + fd
+               if (fd > 0.0_dp) rat(q) = fa/fd
             end do
+            deallocate(t, at)
          end if
-         call para_sum(f)
-         call para_sum(fabs)
-         if (ionode) then
-            rmax = 0.0_dp
-            do q = 1, n
-               fd = abs(f(q,q))
-               if (fd > 0.0_dp) rmax = max(rmax, fabs(q)/fd)
-            end do
-            write(stdout,'(a,es10.3,a,es10.3,a,es10.3)') ' '//name// &
-               ': max |F| =', maxval(abs(f)), ' Ha, cancellation sum|terms|/|F(p,p)|:'// &
-               ' all pairs', sum(fabs)/max(sum(abs([(f(q,q), q = 1, n)])), tiny(1.0_dp)), &
-               ', largest', rmax
+         call para_sum(s); call para_sum(rat)
+         if (ionode) write(stdout,'(a,es10.3,a,es10.3,a,es10.3)') ' '//name// &
+            ': mean |F(p,p)| =', s(2)/n, ' Ha, cancellation sum|terms|/|F(p,p)|:'// &
+            ' all pairs', s(1)/max(s(2), tiny(1.0_dp)), ', largest', maxval(rat)
+         if (kernel_format == 'factored') then
+            fname = trim(kernel_prefix)//name//'.dat'
+            call write_factors(fname, n, m, y)
+            call lap_time('written '//trim(fname)//' (factored)')
+         else
+            f = zero
+            call factors_to_matrix(n, n, m, y, f)
+            call write_kernel(name, n, f)
          end if
-         ! BEE's pair basis is B = conj(psi_v) psi_c (as for the real-space
-         ! kernels and the dipoles of epsilon), whose plane-wave densities are
-         ! conj(rho_p(G)): the kernel in that basis is conj(y^H fm y)
-         f = conjg(f)
-         call write_kernel(name, f)
       end subroutine contract
 
       !> g(p,n) = V^(-1/2) sum_G rho_p(G) conj(w_n(G)), written as
@@ -670,13 +572,17 @@ contains
       !> (Hartree), then np x npole lines "p n (re,im)" = g(p,n)
       subroutine pole_couplings()
          complex(dp), allocatable :: gc(:,:)
-         integer :: uo, jn
+         integer :: uo, jn, q
          character(len=len_path) :: fname
-         if (.not. ionode) return
          allocate(gc(n, size(wbar)))
-         call zgemm('C', 'N', n, size(wbar), ng, cmplx(1.0_dp/sqrt(g%volume), 0.0_dp, dp), &
-                    y, ng, wv, ng, zero, gc, n)
-         gc = conjg(gc)                     ! pair basis conj(psi_v) psi_c, see contract
+         gc = zero
+         do jn = 1, size(wbar)
+            do q = c0, c1
+               gc(q, jn) = sum(conjg(y(:,q))*conjg(wv(:,jn)))/sqrt(g%volume)
+            end do
+         end do
+         call para_sum(gc)
+         if (.not. ionode) return
          fname = trim(kernel_prefix)//'poles.dat'
          uo = open_new(fname)
          write(uo,'(a)') '# pole couplings g(p,n) of a frequency-dependent f_xc'// &

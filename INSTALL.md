@@ -55,6 +55,7 @@ To use another LAPACK, for example OpenBLAS:
 | `LAPACK`   | link line           | `-qmkl=sequential` (intel), `-llapack -lblas` (gnu) |
 | `HDF5`     | `yes`, `no`         | `no` |
 | `HDF5_LIBS`| link line for HDF5  | `-lhdf5` |
+| `SCALAPACK`| `yes`, `no`         | `no`; `yes` adds `solver = 'scalapack'` (needs `MPI=yes`; MKL, or `libscalapack-openmpi-dev` with gnu) |
 | `RUN`      | launcher for `make check` | none (e.g. `RUN="mpirun -np 2"`) |
 
 ### HDF5 (QE save directories with `wfcN.hdf5`)
@@ -81,12 +82,38 @@ k-points, unfolded by symmetry and compared with the full mesh), and a
 The input file name is the first argument (default `bee.in`). Data files
 are looked up relative to the directory where `bee.x` runs.
 
-What is parallel (MPI): the grid sums of `density` and `kernel`, the
-Matsubara and real frequency loops of `dmft` and `fxc`, and the k-points of
-`tddft` and `qed_tddft`. The `exciton` and `trion` steps diagonalise an
-nk x nk matrix, and `import`, `psi` and `dipole` read the QE files; these
-run in serial (even under `mpirun`, only rank 0 works and writes; the
-density part of `import` is parallel).
+What is parallel (MPI): `kernel` (wavefunctions, pairs and kernel matrices
+are distributed over the ranks), `exciton` and `trion` (except `solver =
+'lapack'`, see below), the grid sums of `density`, the Matsubara and real
+frequency loops of `dmft` and `fxc`, and the k-points of `tddft` and
+`qed_tddft`. `import`, `psi` and `dipole` read the QE files in serial (even
+under `mpirun`, only rank 0 works and writes; the density part of `import`
+is parallel).
+
+### Large runs (many k-points and bands)
+
+The size is the number of pairs, n_pairs = nk x n_val x n_cond (exciton) or
+nk x n_cond (trion). `solver` in `&casida`:
+
+| `solver`      | states | use |
+|---------------|--------|-----|
+| `'lapack'`    | all    | up to 3000 pairs (`'auto'` takes it there); one process works |
+| `'iterative'` | the `n_states` lowest, and epsilon(omega) of all states | larger problems; `'auto'` above 3000 pairs |
+| `'scalapack'` | all    | when every state is needed (`spectra`); `make SCALAPACK=yes` |
+
+The full matrix takes 16 n_pairs^2 bytes in total (3.3 GB for 14,400 pairs,
+53 GB for 57,600), shared by the ranks; `'scalapack'` needs about four times
+that. With `kernel_format = 'factored'` in the kernel run, `fxcG` and `vbar`
+are stored as 16 n_G n_pairs bytes (1.1 GB for 1211 G vectors and 57,600
+pairs) and the iterative solver never builds the matrix.
+
+* epsilon(omega) needs more Lanczos steps for a smaller `broadening`; the
+  output says when it is converged (`epsilon_tol`, `max_lanczos`).
+* `vectors` holds only the `n_states` lowest states with `'iterative'` and
+  `'scalapack'`.
+* `verbosity = 2` prints the convergence of both solvers.
+* All ranks of a node share its memory: the kernel output prints the memory
+  per rank of the wavefunctions and of one kernel matrix.
 
 Example SLURM script:
 
@@ -111,13 +138,11 @@ Example SLURM script:
   Intel build already uses `-heap-arrays`; also try `ulimit -s unlimited`.
 * `make check` fails: run `make BUILD=debug check` and send
   `examples/trion/bee.out` and `examples/trion/bee_legacy.out` with the issue.
-* Memory: `kernel` with `density_source = 'psi'` keeps the occupied
+* Memory: the `Slater` kernel with `density_source = 'psi'` keeps the occupied
   bands at all k-points on every rank (nr x n_occ x nk complex numbers:
   1 GB for a 12x12x60 grid, 13 bands and 576 k-points). `Slater` adds
-  the rank's own nr x (nr/ranks) part of n(r,r'). The pair amplitudes
-  take 2 x nr x n_pairs complex numbers per rank (n_pairs = nk x n_val x
-  n_cond; 0.6 GB for the grid above with 2 x 2 bands). Plan about 1.5 GB
-  per rank for one band pair with Slater, and set the job memory to
-  ranks x that. The exciton step stores n_pairs^2 complex numbers a few
-  times; set `write_vectors = .false.` for many pairs (the file `vectors`
-  has n_pairs^2 lines). `G` needs (nb^2 nk)^2 complex numbers.
+  the rank's own nr x (nr/ranks) part of n(r,r'). The bands of the pairs
+  take nr x (n_val + n_cond) x nk complex numbers and each kernel matrix
+  n_pairs^2, both shared by the ranks. With `solver = 'lapack'` set
+  `write_vectors = .false.` for many pairs (the file `vectors` has n_pairs^2
+  lines). `G` needs (nb^2 nk)^2 complex numbers.

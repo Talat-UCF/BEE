@@ -38,11 +38,29 @@
 !>   [ sqrt(s) g^H D^(1/2)      diag(wbar)        ] [y] = omega [y]
 !> (one extra row per pole). Eq0 lists all its states; the oscillator
 !> strengths and epsilon use the pair part A (|A|^2 + |y|^2 = 1).
+!>
+!> Full Casida equation (tamm_dancoff = .false., exciton): excitations and
+!> de-excitations are coupled. For a static density kernel and time-reversal
+!> symmetry the 2N x 2N problem reduces to the Hermitian N x N one
+!>   [ E^2 + 2 sqrt(E) D^(1/2) K D^(1/2) sqrt(E) ] F = omega^2 F,
+!> and epsilon keeps its formula with Y = sqrt(E/omega) F. Kernels fitted to a
+!> Tamm-Dancoff BSE (nqs-res f_xc, pole_file) belong to tamm_dancoff = .true.
+!>
+!> Solvers (input solver; the kernels are distributed over the MPI ranks):
+!>   'lapack'     all states, ZHEEV/ZGEEV on rank 0 (small problems)
+!>   'scalapack'  all states, PZHEEVD on all ranks (make SCALAPACK=yes)
+!>   'iterative'  the n_states lowest states (Davidson) and epsilon(omega) of
+!>                all states as a continued fraction (Lanczos), see bee_solver
+!>   'auto'       lapack up to 3000 pairs or if K is not Hermitian, else
+!>                iterative (scalapack for spectra = .true.)
 module bee_casida
    use bee_kinds
    use bee_variables
-   use bee_parallel, only: ionode, bee_error
-   use bee_io,       only: open_new, open_old, read_kmatrix
+   use bee_parallel, only: ionode, nproc, rank, bee_error, block_range, para_bcast, &
+                           para_sum
+   use bee_io,       only: open_new, open_old
+   use bee_matrix
+   use bee_solver
    use bee_qe,       only: read_energies, read_weights
    implicit none
    private
@@ -76,12 +94,13 @@ contains
    subroutine run_casida(with_trion)
       logical, intent(in) :: with_trion
       real(dp),    allocatable :: e(:), ev_e(:), wk(:), ev(:), evi(:), wp(:)
-      complex(dp), allocatable :: h(:,:), kt(:,:), kmat(:,:), x(:,:), gp(:,:)
-      real(dp),    allocatable :: wbar(:)
+      complex(dp), allocatable :: h(:,:), kt(:,:), x(:,:), gp(:,:)
+      real(dp),    allocatable :: wbar(:), dg(:), ws(:)
       integer,     allocatable :: pk(:), pv(:), pc(:)
-      character(len=16) :: scheme
-      real(dp) :: dev, eref, vol
-      integer  :: i, u, n, pref, nbh, npole
+      type(two_particle_h) :: hd
+      character(len=16) :: scheme, method
+      real(dp) :: dev, dm, eref, vol
+      integer  :: i, n, pref, nbh, npole, c0, c1
 
       allocate(wk(nk))
       call read_weights(weight_file, nk, wk)
@@ -112,40 +131,61 @@ contains
       end if
       eref = e(pref)
       if (with_trion) e = e + exciton_energy/hartree_ev
-      allocate(ev(n), evi(n), h(n,n), kt(n,n), kmat(n,n))
+      ! H = diag(dg) + sqrt(ws) K sqrt(ws)
+      dg = e; ws = wp
+      if (.not. tamm_dancoff) then
+         if (any(e <= 0.0_dp)) call bee_error('run_casida', 'tamm_dancoff = .false.'// &
+            ' needs pair energies > 0 (energy_v_file or pair_file)')
+         dg = e**2; ws = 2.0_dp*e*wp
+         hd%squared = .true.
+         hd%unit = 2.0_dp*minval(e)
+      end if
 
-      ! ---- total kernel K (without weights)
-      kt = zero
-      if (len_trim(kernel_file) > 0 .and. kernel_scale /= 0.0_dp) then
-         call read_kmatrix(kernel_file, n, kmat)
-         kt = kt + (kernel_scale/epsilon)*kmat
+      npole = 0
+      if (len_trim(pole_file) > 0) then
+         call read_poles(n, wbar, gp)
+         npole = size(wbar)
+         gp = sqrt(kernel_scale/epsilon)*gp
       end if
-      if (len_trim(corr_file) > 0 .and. x_corr /= 0.0_dp) then
-         call read_kmatrix(corr_file, n, kmat)
-         kt = kt + x_corr*kmat
-      end if
-      if (with_trion) then
-         call read_kmatrix(w_file, n, kmat)
-         kt = kt + (ee_spin_factor/epsilon_ee)*kmat
-      end if
-      deallocate(kmat)
+
+      ! ---- total kernel K (without weights): each rank reads its columns
+      ! of the matrices; the factored kernels are kept apart in hd%fs
+      if (len_trim(kernel_file) > 0 .and. kernel_scale /= 0.0_dp) &
+         call read_kernel(kernel_file, n, n+npole, kernel_scale/epsilon, hd%k, hd%fs)
+      if (len_trim(corr_file) > 0 .and. x_corr /= 0.0_dp) &
+         call read_kernel(corr_file, n, n+npole, x_corr, hd%k, hd%fs)
+      if (with_trion) &
+         call read_kernel(w_file, n, n+npole, ee_spin_factor/epsilon_ee, hd%k, hd%fs)
 
       dev = 0.0_dp
-      if (sum(abs(kt)) > 0.0_dp) dev = sqrt(sum(abs(kt - conjg(transpose(kt)))**2)) &
-                                     / sqrt(sum(abs(kt)**2))
+      if (allocated(hd%k)) call hermitian_part(n, n+npole, hd%k, dev, .false.)
+      if (allocated(hd%fs)) then
+         do i = 1, size(hd%fs)
+            dm = sqrt(sum(abs(hd%fs(i)%m - conjg(transpose(hd%fs(i)%m)))**2) &
+                      /max(sum(abs(hd%fs(i)%m)**2), tiny(1.0_dp)))
+            dev = max(dev, dm)
+         end do
+      end if
       scheme = weighting
       if (scheme == 'auto') then
          scheme = 'symmetric'
          if (dev > herm_tol) scheme = 'general'
       end if
-      npole = 0
-      if (len_trim(pole_file) > 0) then
-         if (scheme /= 'symmetric') call bee_error('run_casida', 'pole_file needs'// &
-            ' a Hermitian kernel (|K - K^H|/|K| above herm_tol)')
-         call read_poles(n, wbar, gp)
-         npole = size(wbar)
-         gp = sqrt(kernel_scale/epsilon)*gp
+      if (npole > 0 .and. scheme /= 'symmetric') call bee_error('run_casida', 'pole_file'// &
+         ' needs a Hermitian kernel (|K - K^H|/|K| above herm_tol)')
+      if (.not. tamm_dancoff .and. scheme /= 'symmetric') call bee_error('run_casida', &
+         'tamm_dancoff = .false. needs a Hermitian kernel')
+      method = solver
+      if (method == 'auto') then
+         method = 'iterative'
+         if (spectra) method = 'scalapack'
+         if (n + npole <= 3000 .or. scheme /= 'symmetric') method = 'lapack'
       end if
+      if (method /= 'lapack' .and. scheme /= 'symmetric') call bee_error('run_casida', &
+         'solver = '''//trim(method)//''' needs a Hermitian kernel; use solver ='// &
+         ' ''lapack'', or weighting = ''symmetric'' (Hermitian part of K)')
+      if (method == 'iterative' .and. spectra) call bee_error('run_casida', &
+         'spectra needs all states: use solver = ''scalapack'' or ''lapack''')
       if (ionode) then
          write(stdout,'(a,es10.3)') ' |K - K^H| / |K| = ', dev
          write(stdout,'(a)') ' weighting scheme: '//trim(scheme)
@@ -157,9 +197,32 @@ contains
          if (scheme == 'legacy') write(stdout,'(a)') ' WARNING: legacy '// &
             'weighting solves a different (wrong) eigenproblem; use it only'// &
             ' to reproduce old results.'
+         write(stdout,'(a,i0,a,i0,a)') ' solver: '//trim(method)//', matrix of order ', &
+            n + npole, ' on ', nproc, ' MPI process(es)'
+         flush(stdout)
       end if
 
-      allocate(x(n,n))
+      if (method /= 'lapack') then
+         call solve_parallel()
+         return
+      end if
+
+      ! ---- LAPACK on rank 0
+      call block_range(n+npole, rank, c0, c1)
+      if (.not. allocated(hd%k)) then
+         allocate(hd%k(n, max(1, min(c1, n)-c0+1)))
+         hd%k = zero
+      end if
+      if (allocated(hd%fs)) then
+         do i = 1, size(hd%fs)
+            call factors_to_matrix(n, n+npole, hd%fs(i)%m, hd%fs(i)%y, hd%k)
+         end do
+         deallocate(hd%fs)
+      end if
+      call gather_matrix(n, n+npole, hd%k, kt)
+      deallocate(hd%k)
+      if (.not. ionode) return
+      allocate(ev(n), evi(n), h(n,n), x(n,n))
       evi = 0.0_dp
       select case (scheme)
       case ('legacy')
@@ -168,9 +231,9 @@ contains
          call diag_hermitian(h, ev)
          x = h
       case ('symmetric')
-         h = kt*spread(sqrt(wp), 1, n)*spread(sqrt(wp), 2, n)
+         h = kt*spread(sqrt(ws), 1, n)*spread(sqrt(ws), 2, n)
          h = 0.5_dp*(h + conjg(transpose(h)))
-         call add_diagonal(h, e)
+         call add_diagonal(h, dg)
          if (npole > 0) then
             ! extended matrix: one row per pole of f_xc
             deallocate(x, ev)
@@ -187,6 +250,7 @@ contains
             call diag_hermitian(h, ev)
             x = h
          end if
+         if (hd%squared) call from_squared(ev, x, 1)
       case ('general')
          h = kt*spread(wp, 1, n)
          call add_diagonal(h, e)
@@ -201,10 +265,175 @@ contains
             hartree_ev*maxval(abs(evi)), ' eV (third column of Eq0)'
       end select
 
-      if (.not. ionode) return
+      call write_energies(ev, eref, evi, scheme == 'general')
+      ! spectra and epsilon from the pair part of the eigenvectors
+      if (write_vectors) call write_eigenvectors(x)
+      if (spectra) call write_spectra(hartree_ev*ev, strengths(x(1:n,:), wp, 1, size(ev)))
+      if (write_epsilon) call write_eps_states()
+
+   contains
+
+      !> 'iterative' and 'scalapack'
+      subroutine solve_parallel()
+         complex(dp), allocatable :: phi(:,:), d(:,:), t(:,:)
+         real(dp),    allocatable :: om(:), im(:,:), re(:,:), f(:,:), osc(:)
+         integer :: j, ns
+         if (allocated(hd%k)) call hermitian_part(n, n+npole, hd%k, dev, .true.)
+         if (allocated(hd%fs)) then
+            do j = 1, size(hd%fs)
+               hd%fs(j)%m = 0.5_dp*(hd%fs(j)%m + conjg(transpose(hd%fs(j)%m)))
+            end do
+         end if
+         if (npole > 0) then
+            call h_setup(hd, e, wp, wbar, gp)
+         else
+            call h_setup(hd, dg, ws)
+         end if
+         if (write_epsilon) then
+            allocate(d(3, n))
+            d = zero
+            if (ionode) call read_pair_dipoles(pk, pv, pc, nbh, wp, d)
+            call para_bcast(d)
+         end if
+         ns = min(max(1, n_states), n + npole)
+
+         if (method == 'iterative') then
+            call lowest_states(hd, ns, solver_tol/hartree_ev, max_iter_eig, ev, x, verbosity > 1)
+            if (hd%squared) call check_stable(ev)
+            if (ionode) call write_energies(ev, eref)
+            if (hd%squared) then                     ! Y = sqrt(E/omega) F
+               do j = 1, hd%nl
+                  x(j,:) = x(j,:)*sqrt(e(hd%c0+j-1)/ev)
+               end do
+            end if
+            if (write_vectors) call write_columns_of_states(x, .true.)
+            if (write_epsilon) then
+               allocate(phi(max(1, hd%nloc), 3), om(n_omega), im(3, n_omega), re(3, n_omega))
+               phi = zero
+               do j = 1, hd%nl
+                  phi(j,:) = conjg(d(:, hd%c0+j-1))
+                  if (hd%squared) phi(j,:) = sqrt(e(hd%c0+j-1))*phi(j,:)
+               end do
+               om = [((omega_min + omega_step*j)/hartree_ev, j = 0, n_omega - 1)]
+               call lanczos_epsilon(hd, phi, om, broadening/hartree_ev, epsilon_tol, &
+                                    max_lanczos, im, re, verbosity > 1)
+               if (ionode) then
+                  call eps_table('epsilon_0', vol, im, re)
+                  call eps_file('epsilon_ip_0', vol, e, abs(d)**2)
+               end if
+            end if
+         else
+            ! all states: factored kernels expanded into the matrix
+            if (.not. allocated(hd%k)) then
+               allocate(hd%k(n, max(1, hd%nl)))
+               hd%k = zero
+            end if
+            if (allocated(hd%fs)) then
+               do j = 1, size(hd%fs)
+                  call factors_to_matrix(n, n+npole, hd%fs(j)%m, hd%fs(j)%y, hd%k)
+               end do
+               deallocate(hd%fs)
+            end if
+            allocate(ev(n+npole))
+            call diag_scalapack(hd, ev, x)
+            if (hd%squared) call from_squared(ev, x, hd%c0)
+            if (ionode) call write_energies(ev, eref)
+            if (write_vectors) call write_columns_of_states(x, .false.)
+            call block_range(n+npole, rank, c0, c1)
+            if (spectra) then
+               if (oscillator == 'legacy') call bee_error('run_casida', &
+                  'oscillator = ''legacy'' needs solver = ''lapack''')
+               allocate(osc(n+npole))
+               osc = 0.0_dp
+               if (c1 >= c0) osc(c0:c1) = strengths(x(1:n, 1:c1-c0+1), wp, c0, c1)
+               call para_sum(osc)
+               if (ionode) call write_spectra(hartree_ev*ev, osc)
+            end if
+            if (write_epsilon) then
+               allocate(f(3, n+npole))
+               f = 0.0_dp
+               if (c1 >= c0) then
+                  t = matmul(d, x(1:n, 1:c1-c0+1))
+                  f(:, c0:c1) = abs(t)**2
+               end if
+               call para_sum(f)
+               if (ionode) then
+                  call eps_file('epsilon_0', vol, ev, f)
+                  call eps_file('epsilon_ip_0', vol, e, abs(d)**2)
+               end if
+            end if
+         end if
+         if (write_epsilon .and. ionode) write(stdout,'(a,f14.4,a)') &
+            ' written epsilon_0 and epsilon_ip_0 (cell volume', vol, ' bohr^3)'
+      end subroutine solve_parallel
+
+      !> omega = sqrt(eigenvalue) and Y = sqrt(E/omega) F for the states of xs,
+      !> the first of which is the state i0.
+      subroutine from_squared(ev, xs, i0)
+         real(dp),    intent(inout) :: ev(:)
+         complex(dp), intent(inout) :: xs(:,:)
+         integer,     intent(in)    :: i0
+         integer :: j
+         ev = energy(hd, ev)
+         call check_stable(ev)
+         do j = 1, min(size(xs, 2), size(ev) - i0 + 1)
+            xs(:,j) = sqrt(e/ev(i0+j-1))*xs(:,j)
+         end do
+      end subroutine from_squared
+
+      subroutine check_stable(ev)
+         real(dp), intent(in) :: ev(:)
+         if (minval(ev) <= 0.0_dp) call bee_error('run_casida', 'omega^2 < 0: the kernel'// &
+            ' makes the ground state unstable; use tamm_dancoff = .true.')
+      end subroutine check_stable
+
+      !> 'vectors' with the pair part of the n_states lowest states only.
+      !> by_rows: xs holds the rows of this rank, else its states.
+      subroutine write_columns_of_states(xs, by_rows)
+         complex(dp), intent(in) :: xs(:,:)
+         logical,     intent(in) :: by_rows
+         complex(dp), allocatable :: full(:,:)
+         integer :: ns, r0, r1, j
+         ns = min(max(1, n_states), n + npole)
+         call block_range(n+npole, rank, r0, r1)
+         allocate(full(n+npole, ns))
+         full = zero
+         if (by_rows) then
+            full(r0:r1, :) = xs(1:r1-r0+1, 1:ns)
+         else
+            do j = r0, min(r1, ns)
+               full(:, j) = xs(:, j-r0+1)
+            end do
+         end if
+         call para_sum(full)
+         if (ionode) call write_eigenvectors(full)
+      end subroutine write_columns_of_states
+
+      !> epsilon from all states of LAPACK (rank 0)
+      subroutine write_eps_states()
+         complex(dp), allocatable :: d(:,:), t(:,:)
+         allocate(d(3, n))
+         call read_pair_dipoles(pk, pv, pc, nbh, wp, d)
+         t = matmul(d, x(1:n,:))
+         call eps_file('epsilon_0', vol, ev, abs(t)**2)
+         call eps_file('epsilon_ip_0', vol, e, abs(d)**2)
+         write(stdout,'(a,f14.4,a)') ' written epsilon_0 and epsilon_ip_0 '// &
+            '(cell volume', vol, ' bohr^3)'
+      end subroutine write_eps_states
+   end subroutine run_casida
+
+   !> Eq0: state, energy (eV) relative to E(k_ref)
+   subroutine write_energies(ev, eref, evi, with_im)
+      real(dp),           intent(in) :: ev(:), eref
+      real(dp), optional, intent(in) :: evi(:)
+      logical,  optional, intent(in) :: with_im
+      logical :: im
+      integer :: u, i
+      im = .false.
+      if (present(with_im)) im = with_im
       u = open_new('Eq0')
       do i = 1, size(ev)
-         if (scheme == 'general') then
+         if (im) then
             write(u,'(i8,2es26.15e3)') i, hartree_ev*(ev(i) - eref), hartree_ev*evi(i)
          else
             write(u,'(i8,es26.15e3)') i, hartree_ev*(ev(i) - eref)
@@ -215,12 +444,8 @@ contains
       do i = 1, min(size(ev), 10)
          write(stdout,'(i8,f16.8)') i, hartree_ev*(ev(i) - eref)
       end do
-
-      ! spectra and epsilon from the pair part of the eigenvectors
-      if (write_vectors) call write_eigenvectors(x)
-      if (spectra) call write_spectra(hartree_ev*ev, x(1:n,:), wp)
-      if (write_epsilon) call write_eps(ev, x(1:n,:), wp, pk, pv, pc, nbh, vol, e)
-   end subroutine run_casida
+      flush(stdout)
+   end subroutine write_energies
 
    !> pole_file (kernel run, kernels = '... poles'): a comment, "npole np",
    !> npole lines "n wbar_n" (Hartree), np x npole lines "p n (re,im)" = g(p,n)
@@ -388,20 +613,17 @@ contains
       e = e/hartree_ev
    end subroutine pair_energies
 
-   !> epsilon_0 and epsilon_ip_0: omega (eV), Im eps_x, Im eps_y, Im eps_z,
-   !> Re eps_x, Re eps_y, Re eps_z (formula at the top of this module).
-   subroutine write_eps(ev, x, wp, pk, pv, pc, nbh, vol, ep)
-      real(dp),    intent(in) :: ev(:), wp(:), vol, ep(:)
-      complex(dp), intent(in) :: x(:,:)
-      integer,     intent(in) :: pk(:), pv(:), pc(:), nbh
-      complex(dp), allocatable :: dk(:,:,:), d(:,:), t(:,:)
-      real(dp),    allocatable :: f(:,:), fip(:,:)
+   !> d(:,p) = sqrt(w(p)) <v k|r|c k> of every pair; dipole_file: for k, n,
+   !> m, j one "(re,im)" line.
+   subroutine read_pair_dipoles(pk, pv, pc, nbh, wp, d)
+      integer,     intent(in)  :: pk(:), pv(:), pc(:), nbh
+      real(dp),    intent(in)  :: wp(:)
+      complex(dp), intent(out) :: d(:,:)
+      complex(dp), allocatable :: dk(:,:,:)
       complex(dp) :: z
       integer :: u, ios, ik, n1b, m1b, j, p, n
-      if (.not. ionode) return
       n = size(pk)
-      ! <v k|r|c k> for every pair; file: for k, n, m, j one "(re,im)" line
-      allocate(dk(3, nbh, nbh), d(3, n))
+      allocate(dk(3, nbh, nbh))
       u = open_old(dipole_file)
       p = 1
       do ik = 1, nk
@@ -409,7 +631,7 @@ contains
             do m1b = 1, nbh
                do j = 1, 3
                   read(u, *, iostat=ios) z
-                  if (ios /= 0) call bee_error('write_eps', trim(dipole_file)// &
+                  if (ios /= 0) call bee_error('read_pair_dipoles', trim(dipole_file)// &
                      ' is shorter than nk x nbnd_file^2 x 3 lines')
                   dk(j, m1b, n1b) = z
                end do
@@ -417,51 +639,54 @@ contains
          end do
          do while (p <= n)
             if (pk(p) /= ik) exit
-            d(:,p) = dk(:, pc(p), pv(p))
+            d(:,p) = sqrt(wp(p))*dk(:, pc(p), pv(p))
             p = p + 1
          end do
       end do
       close(u)
-      if (p <= n) call bee_error('write_eps', 'pairs of '//trim(pair_file)// &
+      if (p <= n) call bee_error('read_pair_dipoles', 'pairs of '//trim(pair_file)// &
                                  ' are not in k order')
-      ! oscillator strengths |t_S,j|^2 with and without the kernel
-      do p = 1, n
-         d(:,p) = sqrt(wp(p))*d(:,p)
-      end do
-      t = matmul(d, x)
-      f = abs(t)**2
-      fip = abs(d)**2
-      call eps_file('epsilon_0', ev, f)
-      call eps_file('epsilon_ip_0', ep, fip)
-      write(stdout,'(a,f14.4,a)') ' written epsilon_0 and epsilon_ip_0 '// &
-         '(cell volume', vol, ' bohr^3)'
-   contains
-      subroutine eps_file(fname, es, fs)
-         character(len=*), intent(in) :: fname
-         real(dp),         intent(in) :: es(:), fs(:,:)
-         real(dp) :: w, dl, im(3), re(3), a, b
-         integer  :: uo, i, s, jj
-         dl = broadening/hartree_ev
-         uo = open_new(fname)
-         write(uo,'(a)') '# omega (eV)   Im eps_x   Im eps_y   Im eps_z'// &
-                         '   Re eps_x   Re eps_y   Re eps_z'
-         do i = 0, n_omega - 1
-            w = (omega_min + omega_step*i)/hartree_ev
-            im = 0.0_dp; re = 1.0_dp
-            do s = 1, size(es)
-               a = es(s) - w; b = es(s) + w
-               do jj = 1, 3
-                  im(jj) = im(jj) + (4.0_dp*pi/vol)*fs(jj,s)* &
-                           (dl/(a**2 + dl**2) - dl/(b**2 + dl**2))
-                  re(jj) = re(jj) + (4.0_dp*pi/vol)*fs(jj,s)* &
-                           (a/(a**2 + dl**2) + b/(b**2 + dl**2))
-               end do
+   end subroutine read_pair_dipoles
+
+   !> epsilon from the energies es and the strengths fs(3,:) of all states
+   !> (formula at the top of this module).
+   subroutine eps_file(fname, vol, es, fs)
+      character(len=*), intent(in) :: fname
+      real(dp),         intent(in) :: vol, es(:), fs(:,:)
+      real(dp), allocatable :: im(:,:), re(:,:)
+      real(dp) :: w, dl, a, b
+      integer  :: i, s, jj
+      allocate(im(3, n_omega), re(3, n_omega))
+      im = 0.0_dp; re = 0.0_dp
+      dl = broadening/hartree_ev
+      do i = 1, n_omega
+         w = (omega_min + omega_step*(i - 1))/hartree_ev
+         do s = 1, size(es)
+            a = es(s) - w; b = es(s) + w
+            do jj = 1, 3
+               im(jj,i) = im(jj,i) + fs(jj,s)*(dl/(a**2 + dl**2) - dl/(b**2 + dl**2))
+               re(jj,i) = re(jj,i) + fs(jj,s)*(a/(a**2 + dl**2) + b/(b**2 + dl**2))
             end do
-            write(uo,'(7es18.8e3)') hartree_ev*w, im, re
          end do
-         close(uo)
-      end subroutine eps_file
-   end subroutine write_eps
+      end do
+      call eps_table(fname, vol, im, re)
+   end subroutine eps_file
+
+   !> epsilon_0, epsilon_ip_0: omega (eV), Im eps_x, Im eps_y, Im eps_z,
+   !> Re eps_x, Re eps_y, Re eps_z; im and re without the factor 4 pi/V.
+   subroutine eps_table(fname, vol, im, re)
+      character(len=*), intent(in) :: fname
+      real(dp),         intent(in) :: vol, im(:,:), re(:,:)
+      integer :: uo, i
+      uo = open_new(fname)
+      write(uo,'(a)') '# omega (eV)   Im eps_x   Im eps_y   Im eps_z'// &
+                      '   Re eps_x   Re eps_y   Re eps_z'
+      do i = 1, n_omega
+         write(uo,'(7es18.8e3)') omega_min + omega_step*(i - 1), (4.0_dp*pi/vol)*im(:,i), &
+                                 1.0_dp + (4.0_dp*pi/vol)*re(:,i)
+      end do
+      close(uo)
+   end subroutine eps_table
 
    !> 'vectors': lines "k lambda (re,im)" = X(k, lambda), the amplitude of
    !> pair k in state lambda, normalised as sum_k |X(k,lambda)|^2 = 1.
@@ -478,30 +703,36 @@ contains
       close(u)
    end subroutine write_eigenvectors
 
-   !> Model absorption and emission spectra (eV):
-   !>   A(w) = sum_l d_l L(w - E_l)
-   !>   P(w) = emission_scale * 4 pi |w^4 A(w) / (exp((w - E_1)/T) - 1)|
-   !> (P = 0 below E_1). d_l: 'oscillator'; L: 'lineshape'.
-   subroutine write_spectra(ev, x, wk)
-      real(dp),    intent(in) :: ev(:), wk(:)
+   !> d_l ('oscillator') of the states l0..l1 in the columns of x.
+   function strengths(x, wk, l0, l1) result(d)
       complex(dp), intent(in) :: x(:,:)
-      real(dp), allocatable :: d(:)
-      real(dp) :: omega, ax, bx, arg
-      integer  :: n, l, i, ua, ue
-      n = size(ev)
-      allocate(d(n))
-      do l = 1, n
+      real(dp),    intent(in) :: wk(:)
+      integer,     intent(in) :: l0, l1
+      real(dp) :: d(l0:l1)
+      integer  :: l, c
+      do l = l0, l1
+         c = l - l0 + 1
          select case (oscillator)
          case ('legacy')       ! original BEE: row l of the eigenvector matrix
             d(l) = sum(abs(x(l,:))**2*wk)
          case ('weighted')
-            d(l) = sum(abs(x(:,l))**2*wk)
+            d(l) = sum(abs(x(:,c))**2*wk)
          case ('coherent')
-            d(l) = abs(sum(sqrt(wk)*x(:,l)))**2/sum(wk)
+            d(l) = abs(sum(sqrt(wk)*x(:,c)))**2/sum(wk)
          case default
             d(l) = 1.0_dp
          end select
       end do
+   end function strengths
+
+   !> Model absorption and emission spectra (eV):
+   !>   A(w) = sum_l d_l L(w - E_l)
+   !>   P(w) = emission_scale * 4 pi |w^4 A(w) / (exp((w - E_1)/T) - 1)|
+   !> (P = 0 below E_1). d_l: see strengths; L: 'lineshape'.
+   subroutine write_spectra(ev, d)
+      real(dp), intent(in) :: ev(:), d(:)
+      real(dp) :: omega, ax, bx, arg
+      integer  :: i, ua, ue
       ua = open_new('absorption_0')
       ue = open_new('emission_0')
       do i = 0, n_omega - 1

@@ -25,6 +25,13 @@ mkdir -p C
 sed -e "/pole_file/d" -e "s#'\.\./#'../../#g" -e "s#'F_kq_#'../F_kq_#g" \
     -e "s#'pairs.dat'#'../pairs.dat'#" exciton.in > C/exciton.in
 (cd C && $RUN $BEE exciton.in > exciton.out)
+# A again with factored kernels (F = y^H M y) and the iterative solver
+mkdir -p D
+sed -e "s#'\.\./#'../../#g" -e "s#'fxc_A.bin'#'../fxc_A.bin', kernel_format = 'factored'#" \
+    kernel.in > D/kernel.in
+sed -e "s#'\.\./#'../../#g" -e "s#x_corr = 1.0#x_corr = 1.0, solver = 'iterative', n_states = 10#" \
+    exciton.in > D/exciton.in
+(cd D && $RUN $BEE kernel.in > kernel.out && $RUN $BEE exciton.in > exciton.out)
 python3 - <<'EOF'
 import numpy as np
 a = np.loadtxt('Eq0')[:, 1]
@@ -35,6 +42,14 @@ n = len(a) - len(b)
 print(f'   lowest state: {a[0]:.6f} eV with poles, {c[0]:.6f} eV without; '
       f'{n} extra states; min |E(static f(E_1)) - E_1| = {d:.2e} eV')
 if n != 2 or d > 1e-6 or abs(a[0] - c[0]) < 1e-3:
+    print('   TEST FAILED'); raise SystemExit(1)
+x = np.loadtxt('D/Eq0')[:, 1]
+ea, ed = np.loadtxt('epsilon_0'), np.loadtxt('D/epsilon_0')
+dx = abs(x - a[:len(x)]).max()
+de = abs(ed - ea)[:, 1:].max() / abs(ea[:, 1:]).max()
+print(f'   factored kernels, iterative solver: max |dE| = {dx:.2e} eV (10 states), '
+      f'max |d eps| / max |eps| = {de:.1e}')
+if len(x) != 10 or dx > 1e-6 or de > 1e-3:
     print('   TEST FAILED'); raise SystemExit(1)
 print('   TEST PASSED')
 EOF

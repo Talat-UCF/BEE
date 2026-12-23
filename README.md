@@ -85,6 +85,15 @@ Static properties:
    the second with `pole_file`. That file holds only the G of f_bg: take
    `vbar` (`corr_file`) from a kernel run with the `fxc_to_bee.py` file of
    the same Yambo run (all G). Each pole adds one state to `Eq0`.
+   Many pairs (dense k-meshes, 5 x 5 bands): run both steps with
+   `mpirun -np N`. Above 3000 pairs the kernel files are binary and the
+   exciton and trion runs use `solver = 'iterative'` (the `n_states`
+   lowest states and epsilon of all states). For `fxcG` and `vbar` add
+   `kernel_format = 'factored'`: the kernel is then never stored as a
+   matrix. `solver = 'scalapack'` (`make SCALAPACK=yes`) gives all states.
+   See "Large runs" in `INSTALL.md`.
+   `tamm_dancoff = .false.` (exciton, static density kernels) solves the
+   full Casida equation with de-excitations.
 
 Dynamics:
 
@@ -159,8 +168,8 @@ comments. Example (`examples/trion/bee.in`):
 |------------|----------------------------|---------------|
 | `&control` | all                        | `calculation`, `verbosity` |
 | `&system`  | density, kernel, exciton, trion, tddft, qed_tddft | `nk`, `ik_ref`, `energy_file`, `energy_v_file`, `energy_unit`, `weight_file` |
-| `&kernel`  | import, kmesh, psi, dipole, density, kernel | `qe_save_dir`, `k_mesh`, `k_shift`, `write_psi`, `write_dipole`, `write_density`, `psi_format`, `psi_file`, `kernels`, `pair_type`, `xc_form`, `n1 n2 n3`, `nbnd_file`, `iv`, `ic`, `n_val`, `n_cond`, `pair_file`, `a1 a2 a3` (bohr), `alpha_lr`, `minimum_image`, `image_shells`, `density_source`, `n_occ`, `write_nonloc`, `g_bands`, `pwfn_file`, `psi_phase`, `n_g_max`, `psi_spin`, `psi_normalize`, `dipole_file`, `dipole_kind`, `dipole_tol`, `fxcg_file` |
-| `&casida`  | exciton, trion             | `kernel_file`, `kernel_scale`, `epsilon`, `corr_file`, `x_corr`, `w_file`, `epsilon_ee`, `ee_spin_factor`, `exciton_energy`, `weighting`, `pair_file`, `band_energy_file`, `pole_file`, `scissor`, `write_epsilon`, `dipole_file`, `write_vectors`, `spectra`, `oscillator`, `lineshape`, `broadening`, `omega_*` |
+| `&kernel`  | import, kmesh, psi, dipole, density, kernel | `qe_save_dir`, `k_mesh`, `k_shift`, `write_psi`, `write_dipole`, `write_density`, `psi_format`, `psi_file`, `kernels`, `pair_type`, `xc_form`, `n1 n2 n3`, `nbnd_file`, `iv`, `ic`, `n_val`, `n_cond`, `pair_file`, `a1 a2 a3` (bohr), `alpha_lr`, `minimum_image`, `image_shells`, `density_source`, `n_occ`, `write_nonloc`, `g_bands`, `pwfn_file`, `psi_phase`, `n_g_max`, `psi_spin`, `psi_normalize`, `dipole_file`, `dipole_kind`, `dipole_tol`, `fxcg_file`, `kernel_format` |
+| `&casida`  | exciton, trion             | `kernel_file`, `kernel_scale`, `epsilon`, `corr_file`, `x_corr`, `w_file`, `epsilon_ee`, `ee_spin_factor`, `exciton_energy`, `weighting`, `pair_file`, `band_energy_file`, `pole_file`, `scissor`, `write_epsilon`, `dipole_file`, `write_vectors`, `spectra`, `oscillator`, `lineshape`, `broadening`, `omega_*`, `solver`, `n_states`, `solver_tol`, `max_iter_eig`, `epsilon_tol`, `max_lanczos`, `tamm_dancoff` |
 | `&dmft`    | dmft                       | `dos_file`, `n_site`, `n_orb`, `n_eps`, `d_eps`, `dos_column_map`, `imp_site`, `n_corr`, `temperature`, `n_matsubara`, `u_start`, `u_step`, `n_u`, `j_over_u`, `mix`, `tol_sigma`, `update_mu`, `n_electrons` |
 | `&fxc`     | fxc                        | `dos_file`, `n_orb`, `n_eps`, `skip_cols`, `sigma_file`, `n_w`, `mu`, `mu0`, `delta`, `a_sr`, `a_si`, `bubble_range`, `write_orbital` |
 | `&tddft`   | tddft, qed_tddft           | `band_energy_file`, `energy_format`, `nbnd_total`, `band_min`, `band_max`, `n_occ`, `dipole_file`, `dipole_unit`, `gauge`, `dipole_kind`, `scissor`, `t2`, `t_max`, `n_time`, `e_max`, `omega0`, `envelope`, `tau`, `t_center`, `pol_e1`, `pol_e2`, `n_phi`, `fxc_mode`, `g_file`, `fxc_file` |
@@ -195,8 +204,8 @@ equations behind every option are in `docs/bee_subroutines.tex`.
 | psi     | `psi_file`, `band_energies.dat` (band energies in eV, one line per k-point), `kpoints_pwfn.dat` |
 | dipole  | `dipole_file` (k, n, m: three lines x, y, z), `band_energies.dat`, `kpoints_pwfn.dat` |
 | density | `density.dat` (n, \|grad n\|, lap n), `density_nonloc.dat` |
-| kernel  | `F_tr_kq_<name>.dat` or `F_kq_<name>.dat`, `W_kq.dat`: lines `i j (re,im)` (i, j: pairs); `F_kq_poles.dat` (`npole np`, the pole energies `n wbar` in Hartree, then `p n (re,im)`); `pairs.dat` (the pairs k, v, c and the cell volume); `G_kp.dat`: `k p l m a b (re,im)` |
-| exciton, trion | `Eq0` (state, energy in eV relative to E(k_ref); negative = bound), `vectors`, `absorption_0`, `emission_0`; with `write_epsilon`: `epsilon_0` and `epsilon_ip_0` (omega in eV, Im eps xx yy zz, Re eps xx yy zz) |
+| kernel  | `F_tr_kq_<name>.dat` or `F_kq_<name>.dat`, `W_kq.dat`: lines `i j (re,im)` (i, j: pairs) or, above 3000 pairs, binary (layout in `src/bee_matrix.f90`); `F_kq_poles.dat` (`npole np`, the pole energies `n wbar` in Hartree, then `p n (re,im)`); `pairs.dat` (the pairs k, v, c and the cell volume); `G_kp.dat`: `k p l m a b (re,im)` |
+| exciton, trion | `Eq0` (state, energy in eV relative to E(k_ref); negative = bound; the `n_states` lowest with `solver = 'iterative'`), `vectors`, `absorption_0`, `emission_0`; with `write_epsilon`: `epsilon_0` and `epsilon_ip_0` (omega in eV, Im eps xx yy zz, Re eps xx yy zz) |
 | dmft    | `Sigma_U<U>.dat`, `Sigma_MF_U<U>.dat`, `Gw_imp_U<U>.dat`, `dos_imp_up.dat`, `dos_imp_down.dat`, `norm` |
 | fxc     | `fxc_11`, `fxc_44`, `fxc_23`, `fxc_32`, `fxc_tot` (and `fxc_*_orbN`): omega, Re, Im |
 | tddft   | `tddft_field.dat`, `tddft_time.dat` (occupations and currents), `tddft_spectrum.dat`, `tddft_harmonics.dat` |

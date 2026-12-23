@@ -287,7 +287,11 @@ preprocessed). \code{para\_init}, \code{para\_end}; \code{para\_range}
 splits an index range into contiguous blocks, one per rank;
 \code{para\_sum} (\code{MPI\_Allreduce}) and \code{para\_bcast} for real
 and complex arrays; \code{para\_sum\_raw}, \code{para\_bcast\_raw} for a
-complex array of any rank; \code{bee\_error} prints a message and stops
+complex array of any rank; \code{block\_range} deals the columns of a
+distributed matrix (blocks of $\lceil n/P\rceil$), \code{para\_reduce},
+\code{para\_transfer}, \code{para\_exchange} and \code{para\_alltoallv}
+move them (long messages in pieces, MPI counts being 32-bit);
+\code{bee\_error} prints a message and stops
 all ranks. Without \code{-DBEE\_MPI} these routines do nothing.
 \item[\code{bee\_variables}] Every input parameter with its default value.
 \item[\code{bee\_input}] \code{read\_input} reads the namelists
@@ -374,18 +378,23 @@ the states of such a group are defined only up to a unitary mixing, and a
 cut group makes the results depend on it.
 
 \paragraph{\code{run\_kernels}.} Parses \code{kernels}, sets up the grid,
-reads the $n_v+n_c$ bands for all k (\code{read\_psi\_bands}), builds $B$,
+reads the $n_v+n_c$ bands for all k (\code{read\_psi\_grid}: each rank keeps its own grid points),
 obtains $n$, $\nabla n$, $\nabla^2n$, $n_{\rm nl}$ either from files
 (\code{density\_source='file'}) or from \code{psi\_file}
 (\code{'psi'}, bands $1..$\code{n\_occ}), computes the requested matrices
 and writes \code{<kernel\_prefix><name>.dat}, \code{W\_kq.dat},
 \code{G\_kp.dat}.
 
-\paragraph{\code{local\_kernel}.} For $f_{xc}=f(\br)\delta(\br-\br')$:
-$F=\Delta V\,B^\dagger\mathrm{diag}(f)B$ (grid split over ranks, one
-\code{ZGEMM}).
+\paragraph{\code{assemble\_kernel} (module \code{bee\_pairs}).} $F$ is
+distributed by columns. For each block of 256 columns $q$ the ranks form
+$B(\br,q)$ on their grid points, apply the kernel, multiply with all
+$B^*(\br,p)$ (built in blocks, \code{ZGEMM}) and sum the result on the
+owner of the columns; no rank holds all pairs or the full matrix.
 
-\paragraph{\code{nonlocal\_kernel}.} For $f_{xc}=g(\br,\br')/|\br-\br'|$:
+\paragraph{Local kernels.} For $f_{xc}=f(\br)\delta(\br-\br')$:
+$F=\Delta V\,B^\dagger\mathrm{diag}(f)B$.
+
+\paragraph{Non-local kernels.} For $f_{xc}=g(\br,\br')/|\br-\br'|$:
 \begin{equation}
 F(\bk,\bq)=\Delta V^2\sum_{\br,\br'}B^*(\br,\bk)
 \Big[\sum_{\mathbf R}{}^{'}\frac{g(\br,\br')}{|\br-\br'-\mathbf R|}\Big]
@@ -393,11 +402,13 @@ B(\br',\bq)\;+\;c_{\rm self}\,g(\br,\br)\sum_{\br}B^*(\br,\bk)B(\br,\bq),
 \end{equation}
 where $\sum'$ omits $\mathbf R=0$ at $\br=\br'$. The $\br=\br'$ term
 integrates $1/s$ over a sphere of volume $\Delta V$,
-$c_{\rm self}=2\pi(3/4\pi)^{2/3}\Delta V^{5/3}$. The rows of the bracket
-are built on the fly, 64 at a time, and multiplied by the real and
-imaginary parts of $B$ (two \code{DGEMM}); then $F=\Delta V^2B^\dagger(KB)$
-(\code{ZGEMM}). Memory: $B$ twice ($n_r\times n_p$ complex), cost
-$O(n_r^2(n_p+N_{\mathbf R}))$ with $n_p$ the number of pairs.
+$c_{\rm self}=2\pi(3/4\pi)^{2/3}\Delta V^{5/3}$. For \code{LR} the bracket
+depends on $\br-\br'$ only and is applied with fast Fourier transforms on a
+grid of at least twice the size, zero outside the cell
+(\code{coulomb\_setup}, \code{coulomb\_apply}): the same double sum over
+grid points, at a cost $O(n_r\log n_r)$ per pair. For \code{Slater} the real
+matrix of the bracket is stored, distributed over the ranks
+(\code{DGEMM}).
 \begin{itemize}
 \item \code{LR}: $f(q)=-\alpha/q^2$, i.e.\ $g=-\alpha/4\pi$
 (\code{alpha\_lr}, default $4\pi$). With the default and the screening
@@ -432,8 +443,6 @@ the home cell only (lines \code{rl=dsqrt((rx-rxp)**2+...)} of
 \code{F\_tr\_kq\_LR.f} and \code{w\_kq.f}); this is the default here.
 The Slater kernel always uses the home cell (where $n_{\rm nl}$ is known).
 
-\paragraph{\code{pair\_overlap}.} $\sum_\br B^*(\br,p)B(\br,q)$.
-
 \paragraph{\code{gspace\_kernels} (\code{fxcG}, \code{vbar}; exciton
 pairs).} Kernels given in plane waves at $\mathbf q\to0$,
 $f(\br,\br')=\frac1V\sum_{\mathbf G\mathbf G'}e^{i\mathbf G\cdot\br}
@@ -463,8 +472,16 @@ the $\mathbf G$ ($n_i>2\max|m_i|$). The output also gives
 $\sum_{\mathbf G\mathbf G'}|\rho_p||f||\rho_p|/|F(p,p)|$, how much the terms
 of $F$ cancel: a large value makes $F$ sensitive to small differences
 between these pair densities and those of the run that produced $f$.
+With \code{kernel\_format='factored'} the file holds the two factors of
+$F=y^\dagger My$, $y_{\mathbf Gp}=\rho^*_p(\mathbf G)$, $M=f^*/V$ (the
+matrix written otherwise is this $F$).
 
-\paragraph{\code{ee\_kernel} (trions).} Repulsion with a second electron
+\paragraph{Kernel files: module \code{bee\_matrix}.} Text (\code{bee\_io}),
+binary or factored; \code{read\_kernel} recognises the format and gives each
+rank its columns. \code{hermitian\_part} compares $F$ with $F^\dagger$ by
+exchanging blocks between pairs of ranks.
+
+\paragraph{Electron-electron term (trions).} Repulsion with a second electron
 in $(i_c,\bk_{\rm ref})$:
 \begin{equation}
 V(\br)=\Delta V\sum_{\br'\neq\br}\frac{n_{\rm ref}(\br')}{|\br-\br'|}
@@ -572,7 +589,7 @@ from \code{band\_energy\_file} (eV, one line per k-point, all bands;
 energy of the pair $(\bk_{\rm ref},i_v,i_c)$. Everything else is as for
 one pair per k-point, with $\bk$ replaced by $p$.
 
-\paragraph{\code{write\_eps} (\code{write\_epsilon}, exciton).} The
+\paragraph{Dielectric function (\code{write\_epsilon}, exciton).} The
 dielectric function along $x,y,z$ from the eigenvectors $X_S$ (normalised,
 see below) and the position dipoles $\mathbf r_{vc}(\bk)=\langle v\bk|
 \mathbf r|c\bk\rangle$ of \code{dipole\_file} (bohr, from \code{import}):
@@ -610,6 +627,31 @@ column of \code{Eq0}.
 $H_{ij}=K_{ij}w_{\max(i,j)}$ (Hermitian completion), not the stated
 problem.
 \end{itemize}
+
+\paragraph{Parallel solvers: module \code{bee\_solver}.} For the Hermitian
+form $H=E+D^{1/2}KD^{1/2}$ (plus the rows of the $f_{xc}$ poles) distributed
+over the ranks; factored kernels act as $y^\dagger(M(yx))$.
+\begin{itemize}
+\item \code{lowest\_states} (\code{solver='iterative'}): block Davidson
+with the diagonal of $H$ as preconditioner, until
+$|Hx-\Omega x|<$\code{solver\_tol} for the \code{n\_states} lowest states.
+\item \code{lanczos\_epsilon}: with $\phi_j(p)=\sqrt{w_p}\,r^*_{vc,j}$,
+$\sum_S|t_{S,j}|^2/(z-\Omega_S)=\langle\phi_j|(z-H)^{-1}|\phi_j\rangle
+=|\phi_j|^2/(z-a_1-b_1^2/(z-a_2-\dots))$ with the Lanczos coefficients
+$a_i$, $b_i$ (Haydock). It gives $\varepsilon(\omega)$ of all states; the
+number of steps grows as the width of the spectrum over $\delta$.
+\item \code{diag\_scalapack}: all states (\code{PZHEEVD}).
+\end{itemize}
+
+\paragraph{Full Casida equation (\code{tamm\_dancoff=.false.}).} For a
+static density kernel and time-reversal symmetry the coupled problem of
+excitations and de-excitations is equivalent to
+\begin{equation}
+\big[E^2+2E^{1/2}D^{1/2}KD^{1/2}E^{1/2}\big]F_S=\Omega_S^2F_S,\qquad
+X_S=\sqrt{E/\Omega_S}\,F_S,
+\end{equation}
+with $\varepsilon$ from $X_S$ as above. Kernels fitted to a Tamm--Dancoff
+BSE (and \code{pole\_file}) belong to the default \code{.true.}.
 
 \paragraph{\code{add\_diagonal}, \code{diag\_hermitian},
 \code{diag\_general}.} Helpers; LAPACK workspace queries.

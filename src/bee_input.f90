@@ -21,7 +21,8 @@ module bee_input
                       g_bands, pwfn_file, psi_phase, n_g_max, psi_spin,    &
                       psi_normalize, dipole_file, dipole_kind, dipole_tol, &
                       qe_save_dir, k_mesh, k_shift, write_psi, write_dipole, &
-                      write_density, psi_format, kpoints_file, fxcg_file
+                      write_density, psi_format, kpoints_file, fxcg_file, &
+                      kernel_format
    namelist /casida/  kernel_file, corr_file, w_file, kernel_scale,       &
                       epsilon, x_corr, epsilon_ee, ee_spin_factor,         &
                       exciton_energy, weighting, herm_tol, write_vectors,  &
@@ -29,7 +30,8 @@ module bee_input
                       omega_min, omega_step, n_omega, gamma2,              &
                       temperature_em, emission_scale, pair_file,           &
                       band_energy_file, dipole_file, scissor, write_epsilon, &
-                      pole_file
+                      pole_file, solver, n_states, solver_tol,             &
+                      max_iter_eig, epsilon_tol, max_lanczos, tamm_dancoff
    namelist /dmft/    dos_file, n_orb, n_eps, mu, n_site, imp_site,       &
                       n_corr, dos_column_map, d_eps, i_fermi, temperature, &
                       n_matsubara, u_start, u_step, n_u, j_over_u,         &
@@ -163,6 +165,8 @@ contains
          call keyword(xc_form, 'xc_form', [character(8) :: 'standard', 'legacy'])
          call keyword(density_source, 'density_source', [character(8) :: 'file', 'psi'])
          call keyword(psi_format, 'psi_format', [character(8) :: 'text', 'binary'])
+         call keyword(kernel_format, 'kernel_format', &
+              [character(8) :: 'auto', 'text', 'binary', 'factored'])
          call require(n1 > 0 .and. n2 > 0 .and. n3 > 0, &
                       '&kernel n1, n2, n3 must be > 0')
          call require(abs(a1(1))+abs(a1(2))+abs(a1(3)) > 0.0_dp .and. &
@@ -233,6 +237,13 @@ contains
          call keyword(oscillator, 'oscillator', &
               [character(10) :: 'weighted', 'coherent', 'none', 'legacy'])
          call keyword(lineshape, 'lineshape', [character(10) :: 'lorentzian', 'legacy'])
+         call keyword(solver, 'solver', &
+              [character(10) :: 'auto', 'lapack', 'scalapack', 'iterative'])
+         call require(n_states >= 1, 'n_states must be >= 1')
+         call require(solver_tol > 0.0_dp .and. epsilon_tol > 0.0_dp, &
+                      'solver_tol and epsilon_tol must be > 0')
+         call require(max_iter_eig >= 1 .and. max_lanczos >= 1, &
+                      'max_iter_eig and max_lanczos must be >= 1')
          call require(epsilon /= 0.0_dp, 'epsilon must be non-zero')
          call require(broadening > 0.0_dp, 'broadening must be > 0')
          if (calculation == 'trion') &
@@ -246,6 +257,14 @@ contains
                'pole_file needs kernel_scale/epsilon > 0')
             call require(scissor == 0.0_dp, 'pole_file: the pole energies belong'// &
                ' to the energies of the Yambo run; use scissor = 0')
+         end if
+         if (.not. tamm_dancoff) then
+            call require(calculation == 'exciton', &
+               'tamm_dancoff = .false. needs calculation = ''exciton''')
+            call require(len_trim(pole_file) == 0, &
+               'tamm_dancoff = .false. does not work with pole_file')
+            call require(weighting == 'auto' .or. weighting == 'symmetric', &
+               'tamm_dancoff = .false. needs weighting = auto or symmetric')
          end if
          if (write_epsilon) then
             call require(calculation == 'exciton', &

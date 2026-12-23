@@ -106,6 +106,7 @@ tests/si/ibz/pairs/
 tests/si/poles/*.bin
 tests/si/poles/B/
 tests/si/poles/C/
+tests/si/poles/D/
 tests/poles/*.bin
 tests/poles/*.npz
 tests/poles/*.out
