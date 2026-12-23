@@ -16,24 +16,39 @@ module bee_density
    use bee_parallel
    use bee_io, only: open_new
    use bee_qe
+   use bee_pairs, only: psi_grid, read_psi_grid
    implicit none
    private
-   public :: run_density, density_from_psi, density_derivatives, &
+   public :: run_density, density_derivatives, &
              density_nonlocal
 
 contains
 
    subroutine run_density()
-      type(qe_grid) :: g
+      type(qe_grid)  :: g
+      type(psi_grid) :: w
       real(dp),    allocatable :: wk(:), rho(:), grad(:), lap(:), rho_nl(:,:)
       complex(dp), allocatable :: psi(:,:,:)
-      integer :: u, ir, jr, i, r0, r1
+      integer :: u, ir, jr, i, r0, r1, ik, iv, is
 
       call grid_setup(n1, n2, n3, a1, a2, a3, g)
-      allocate(wk(nk), psi(g%nr, n_occ, nk), rho(g%nr), grad(g%nr), lap(g%nr))
+      allocate(wk(nk), rho(g%nr), grad(g%nr), lap(g%nr))
       call read_weights(weight_file, nk, wk)
-      call read_psi_bands(psi_file, g, nk, nbnd_file, [(i, i = 1, n_occ)], psi)
-      call density_from_psi(g, psi, wk, rho)
+      ! each rank keeps the occupied bands on its own grid points only
+      call read_psi_grid(psi_file, g, nk, nbnd_file, [(i, i = 1, n_occ)], w)
+      if (ionode) write(stdout,'(a,f9.3,a)') ' density: wavefunctions, memory per MPI rank ', &
+         16.0e-9_dp*size(w%psi, kind=i8), ' GB'
+      rho = 0.0_dp
+      do ik = 1, nk
+         do iv = 1, n_occ
+            do is = 1, w%npol
+               rho(w%r0:w%r1) = rho(w%r0:w%r1) + wk(ik)*(real(w%psi(:,is,iv,ik))**2 &
+                                                       + aimag(w%psi(:,is,iv,ik))**2)
+            end do
+         end do
+      end do
+      call para_sum(rho)
+      deallocate(w%psi)
       call density_derivatives(g, rho, grad, lap)
 
       if (ionode) then
@@ -49,7 +64,8 @@ contains
       end if
 
       if (write_nonloc) then
-         allocate(rho_nl(g%nr, g%nr))
+         allocate(psi(g%nr, n_occ, nk), rho_nl(g%nr, g%nr))
+         call read_psi_bands(psi_file, g, nk, nbnd_file, [(i, i = 1, n_occ)], psi)
          rho_nl = 0.0_dp
          call para_range(1, g%nr, r0, r1)
          call density_nonlocal(g, n_occ, nk, psi, wk, r0, r1, rho_nl(:, r0:r1))
@@ -66,21 +82,6 @@ contains
          end if
       end if
    end subroutine run_density
-
-   !> n(r) = sum_k w(k) sum_v |psi(r,v,k)|^2
-   subroutine density_from_psi(g, psi, wk, rho)
-      type(qe_grid), intent(in)  :: g
-      complex(dp),   intent(in)  :: psi(:,:,:)
-      real(dp),      intent(in)  :: wk(:)
-      real(dp),      intent(out) :: rho(g%nr)
-      integer :: ik, iv
-      rho = 0.0_dp
-      do ik = 1, size(psi,3)
-         do iv = 1, size(psi,2)
-            rho = rho + wk(ik)*(real(psi(:,iv,ik))**2 + aimag(psi(:,iv,ik))**2)
-         end do
-      end do
-   end subroutine density_from_psi
 
    !> |grad n| and lap n by periodic central differences.
    subroutine density_derivatives(g, rho, grad, lap)

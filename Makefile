@@ -137,7 +137,7 @@ $(OBJDIR)/bee_hdf5.o:      $(OBJDIR)/bee_parallel.o
 $(OBJDIR)/bee_qe_save.o:   $(OBJDIR)/bee_hdf5.o $(OBJDIR)/bee_io.o
 $(OBJDIR)/bee_symmetry.o:  $(OBJDIR)/bee_qe_save.o
 $(OBJDIR)/bee_xc.o:        $(OBJDIR)/bee_kinds.o
-$(OBJDIR)/bee_density.o:   $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_qe.o
+$(OBJDIR)/bee_density.o:   $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_qe.o $(OBJDIR)/bee_pairs.o
 $(OBJDIR)/bee_import.o:    $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_qe.o \
                            $(OBJDIR)/bee_qe_save.o $(OBJDIR)/bee_symmetry.o \
                            $(OBJDIR)/bee_density.o
