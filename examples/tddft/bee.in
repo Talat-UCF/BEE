@@ -21,10 +21,15 @@
   dipole_kind = 'position'          ! 'velocity' + 'nabla': Eq. (7) form
                                     ! 'legacy': i A.D of the original code
   dipole_elements = 'offdiag'
-  velocity_file = ' '               ! "ik band vx vy vz" for J_intra
+  velocity_file = ' '               ! 'velocity_matrix.dat' (import run) for
+                                    ! the current within the bands
+  overlap_file  = ' '               ! 'overlaps.dat' (kernels = 'overlap'):
+                                    ! motion within the bands (dense k-mesh)
   scissor  = 0.56                   ! eV added to the conduction bands
                                     ! (experiment 2.02 - DFT 1.46)
-  t2       = 3.291                  ! fs (5 hbar/eV)
+  t2       = 3.291                  ! fs (5 hbar/eV), v-c coherences
+  t2_intra = 0.0                    ! fs, v-v and c-c coherences (0 = t2)
+  t1       = 0.0                    ! fs, decay of the occupations (0 = none)
   t_max    = 131.64                 ! fs (200 hbar/eV)
   n_time   = 65536
   propagator = 'rk4'
@@ -33,7 +38,8 @@
   pol_e1 = 0.0, 1.0, 0.0            ! E = E(t) [cos(phi) e1 + sin(phi) e2]
   pol_e2 = 0.0, 0.0, 1.0
   phi_min = 0.0, phi_max = 90.0, n_phi = 19
-  fxc_mode = 'none'                 ! 'adiabatic' or 'memory' need g_file
+  fxc_mode = 'none'                 ! 'kernel': kernel_file, epsilon, pair_file
+                                    ! of &casida; 'adiabatic', 'memory': g_file
   current  = 'trace'                ! J = dP/dt, P = sum_k w Tr[rho D]
   fft_window = 'hann'
   n_harmonics = 15

@@ -1,0 +1,17 @@
+! Regression test (make check-dynamics): overlaps between neighbouring
+! k-points of the Si mesh, for the motion within the bands in tddft.in.
+&control
+  calculation = 'kernel'
+/
+&system
+  nk = 64, ik_ref = 1, weight_file = '../weight.dat'
+/
+&kernel
+  psi_file = '../psi_grid.dat', kpoints_file = '../kpoints.dat'
+  kernels = 'overlap', pair_type = 'window'
+  n1 = 15, n2 = 15, n3 = 15
+  nbnd_file = 8, iv = 4, ic = 5, n_val = 4, n_cond = 4
+  a1 = -5.1, 0.0, 5.1
+  a2 =  0.0, 5.1, 5.1
+  a3 = -5.1, 5.1, 0.0
+/

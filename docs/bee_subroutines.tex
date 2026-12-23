@@ -64,16 +64,16 @@ The older route \code{pw.x -pw2casino} followed by the runs \code{psi},
 \code{tddft} and \code{qed\_tddft}; \code{density}, needed only by the xc
 kernels with \code{density\_source='file'}.)
 \item \code{kernel}: kernel matrices $F$ (needed by \code{exciton} and
-\code{trion}), $W$ (\code{trion}) and the tensor $G$ (\code{tddft} with an
-xc term).
+\code{trion}), $W$ (\code{trion}), and for \code{tddft} the kernels of a band window and the
+overlaps between neighbouring k-points.
 \item \code{exciton}, \code{trion}: Casida equation.
 \item \code{dmft}: self-energy on the Matsubara axis. Its analytic
 continuation to real frequencies is done outside BEE.
 \item \code{fxc}: $f_{xc}(\omega)$ from the real-frequency self-energy, so
 after \code{dmft}.
 \item \code{tddft}: real-time propagation with the band energies and the
-dipole matrix; with \code{fxc\_mode}$\neq$\code{'none'} also with $G$
-(step 5) and $f_{xc}$ (step 8).
+dipole matrix; optionally with the kernels and overlaps of step 5 and
+$f_{xc}(\omega)$ of step 8.
 \item \code{qed\_tddft}: step 9 coupled to photon modes.
 \end{enumerate}
 
@@ -176,8 +176,9 @@ writes the interband position (dipole) matrix
 \mathbf r_{nm}(\bk)=\frac{-i\,\mathbf p_{nm}(\bk)}{\epsilon_{n\bk}-
 \epsilon_{m\bk}}\quad(n\neq m,\ \text{bohr}),
 \end{equation}
-which follows from $[H,\br]=-i\mathbf p$ (atomic units; the commutator of
-$\br$ with a non-local pseudopotential is neglected). It is Hermitian,
+which follows from $[H,\br]=-i\mathbf p$ (atomic units; this route neglects
+the commutator of $\br$ with a non-local pseudopotential, which
+\code{import} includes, section~\ref{sec:pseudo}). It is Hermitian,
 and it is set to 0 on the diagonal and for pairs closer in energy than
 \code{dipole\_tol} (eV), where it is not defined. \code{'momentum'} writes
 $\mathbf p_{nm}$ and \code{'nabla'} $\langle n|\nabla|m\rangle=i\mathbf
@@ -403,8 +404,8 @@ B(\br',\bq)\;+\;c_{\rm self}\,g(\br,\br)\sum_{\br}B^*(\br,\bk)B(\br,\bq),
 where $\sum'$ omits $\mathbf R=0$ at $\br=\br'$. The $\br=\br'$ term
 integrates $1/s$ over a sphere of volume $\Delta V$,
 $c_{\rm self}=2\pi(3/4\pi)^{2/3}\Delta V^{5/3}$. For \code{LR} the bracket
-depends on $\br-\br'$ only and is applied with fast Fourier transforms on a
-grid of at least twice the size, zero outside the cell
+depends on $\br-\br'$ only and, with \code{coulomb\_sum='home'}, is applied
+with fast Fourier transforms on a grid of at least twice the size, zero outside the cell
 (\code{coulomb\_setup}, \code{coulomb\_apply}): the same double sum over
 grid points, at a cost $O(n_r\log n_r)$ per pair. For \code{Slater} the real
 matrix of the bracket is stored, distributed over the ranks
@@ -428,6 +429,40 @@ dimensionally a Coulomb kernel); this is four times PGG. Points with
 $n\le n_{\min}$ are skipped.
 \end{itemize}
 
+\paragraph{Coulomb sum of \code{LR} (\code{coulomb\_sum}).} A vertical pair is
+cell periodic, $B_p(\br)=\frac1V\sum_{\mathbf G}y_p(\mathbf G)
+e^{i\mathbf G\cdot\br}$, and the interaction with all cells of the crystal is
+\begin{equation}
+F(p,q)=\frac1V\sum_{\mathbf G\neq0}y_p^*(\mathbf G)f(\mathbf G)y_q(\mathbf G)
+-\frac{\alpha}{V}(\hat{\mathbf e}\cdot\mathbf d_p)^*(\hat{\mathbf e}\cdot
+\mathbf d_q),\qquad \mathbf d_p=\langle v\bk|\br|c\bk\rangle,
+\end{equation}
+with $f(\mathbf G)=-\alpha/G^2$ (\code{'periodic'}, default for exciton and
+window pairs). The second term is the limit of $\mathbf G=0$ for
+$\mathbf q\to0$ along $\hat{\mathbf e}$, since $y_p\to-i\mathbf q\cdot
+\mathbf d_p$; it is added only if \code{lr\_direction} is given and needs
+\code{dipole\_file}. It is the usual LRC kernel (also available alone,
+kernel \code{LRC}), attractive for $\alpha>0$, and meant for the small
+$\alpha$ of that kernel. \code{'slab'}: a layer with vacuum along
+$\mathbf a_3$ (perpendicular to $\mathbf a_1$, $\mathbf a_2$, height $L$),
+$f(\mathbf G)$ multiplied by $1-e^{-G_\parallel L/2}\cos(G_zL/2)$ (the Coulomb
+interaction cut at $|z|=L/2$, so $L$ must exceed twice the thickness of the
+layer); it has no $\mathbf G=0$ term. \code{'home'}: both $\br$ and $\br'$ in one
+unit cell, see below; the result depends on the choice of the cell. The
+matrix is built with FFTs on the grid (\code{coulomb\_periodic}), or as
+factors $y^\dagger My$ with $|\mathbf G|^2<$ \code{g\_cutoff}
+(\code{planewave\_kernels}, \code{kernel\_format='factored'}).
+
+\paragraph{Band window (\code{pair\_type='window'}).} All pairs
+$B=\psi_{l\bk}\psi^*_{m\bk}$ of the bands \code{iv-n\_val+1} to
+\code{ic+n\_cond-1}, for the dynamics (section~\ref{sec:tddft}).
+\code{contact} is $\int B_p^*B_q$, the integrals of a local $f_{xc}(t)$.
+
+\paragraph{\code{write\_overlaps} (\code{overlap}).} $S_{nm}(\bk)=\langle
+u_{n\bk}|u_{m,\bk+\mathbf b}\rangle=\Delta V\sum_\br\psi^*_{n\bk}
+e^{-i\mathbf b\cdot\br}\psi_{m,\bk+\mathbf b}$ for $\mathbf b=\mathbf b_i/N_i$
+along the directions with $N_i>1$ k-points.
+
 \paragraph{Periodic images.} \code{image\_shells}$=(N_1,N_2,N_3)$ sums
 $\mathbf R=\sum n_i\mathbf a_i$, $|n_i|\le N_i$; \code{minimum\_image}
 uses only the nearest image. Both are allowed only for
@@ -440,7 +475,8 @@ The off-diagonal trion kernel of BEE (and of the original code) therefore
 belongs to the isolated-cell model (all of $\br,\br'$ in the home cell),
 and no images are added. The original codes measured $|\br-\br'|$ inside
 the home cell only (lines \code{rl=dsqrt((rx-rxp)**2+...)} of
-\code{F\_tr\_kq\_LR.f} and \code{w\_kq.f}); this is the default here.
+\code{F\_tr\_kq\_LR.f} and \code{w\_kq.f}): \code{coulomb\_sum='home'}, always
+used for trion pairs.
 The Slater kernel always uses the home cell (where $n_{\rm nl}$ is known).
 
 \paragraph{\code{gspace\_kernels} (\code{fxcG}, \code{vbar}; exciton
@@ -504,6 +540,29 @@ $Y_{\br,(ab\bp)}=\psi_{a\bp}\psi^*_{b\bp}$. Written as lines
 \code{k p l m a b (re,im)}. Note
 $(G^{lm,ab}_{\bk\bp})^*=G^{ml,ba}_{\bk\bp}$, which makes $B_\bk$ Hermitian
 for a real $f_{xc}$.
+
+\subsection{Non-local pseudopotentials: module \code{bee\_pseudo}}\label{sec:pseudo}
+The velocity operator of a crystal with separable norm-conserving
+pseudopotentials is $\mathbf v=\nabla_\bk H_\bk=\mathbf p+i[V_{nl},\br]$. With
+the projectors of the UPF files of the save directory (versions 1 and 2),
+$\mathbf K=\bk+\mathbf G$ and real solid harmonics $R_{lm}$ ($l\le3$),
+\begin{equation}
+\beta_i(\mathbf K)=\frac{4\pi}{\sqrt V}e^{i\mathbf K\cdot\boldsymbol\tau}
+T_i(K)R_{lm}(\mathbf K),\quad
+T_i(K)=\int dr\,r\beta_i(r)\,r^{l+1}\frac{j_l(Kr)}{(Kr)^l},
+\end{equation}
+\begin{equation}
+\langle n|\nabla_\bk V_{nl}|m\rangle=\sum_{\tau,ij,lm}\big[(\nabla
+P^i_n)^*D_{ij}P^j_m+(P^i_n)^*D_{ij}\nabla P^j_m\big],\quad
+P^i_n=\sum_{\mathbf G}\beta_i(\mathbf K)C_{n\bk}(\mathbf G),
+\end{equation}
+where $\nabla$ acts on $T_iR_{lm}$ (the phases cancel). The radial integrals
+are tabulated and interpolated. \code{import} uses $\mathbf v$ in
+place of $\mathbf p$ in \code{dipole\_file} (\code{dipole\_nonlocal}) and
+writes all $\mathbf v_{nm}$ (bohr$^{-1}$) to \code{velocity\_matrix.dat}; the
+diagonal is the slope of the bands, $\nabla_\bk\epsilon_{n\bk}$. Without the
+UPF files, or for ultrasoft, PAW and spin-orbit projectors, $\mathbf v=\mathbf
+p$ with a warning.
 
 \subsection{Exchange-correlation kernels: module \code{bee\_xc}}
 All kernels are set to $0$ where $n\le n_{\min}$.
@@ -841,7 +900,53 @@ U_\bp(t_n)=\Delta t\sum_{j=0}^{N_m-1}c_jf_{xc}(t_j)\,\delta\rho_\bp(t_{n-j}),
 \end{equation}
 updated once per step (first order in $\Delta t$ for the memory part),
 plus \code{fxc\_shift}$\cdot\delta\rho$ instantaneously. $G$ is read from
-\code{g\_file} (written by \code{kernels='G'}).
+\code{g\_file}: the \code{contact} kernel of a band window with its
+\code{pair\_file}, or the text file of \code{kernels='G'}.
+
+\paragraph{Static kernels in the dynamics (module \code{bee\_interaction}).}
+\code{fxc\_mode='kernel'} takes the kernels of the Casida equation, with the
+same factors (\code{kernel\_scale}/\code{epsilon}, \code{x\_corr}):
+\begin{equation}
+B^{cv}_\bk(t)=\sum_{\bq c'v'}K(\bk vc,\bq v'c')\,w_\bq\,\rho^{c'v'}_\bq(t),
+\qquad B^{vc}=(B^{cv})^*
+\end{equation}
+for \code{pair\_type='exciton'} (\code{kernel\_coupling='tda'}): for a weak
+field this is the Tamm--Dancoff Casida equation. For \code{'window'} pairs the
+sum runs over all pairs of bands with $\delta\rho_\bq$ (\code{'full'}): the full Casida
+equation for a weak field, and the changes of the occupations enter $B$ as
+well. The poles of a frequency-dependent $f_{xc}$ (\code{pole\_file},
+\code{'tda'}) become amplitudes $y_n(t)$,
+\begin{equation}
+i\dot y_n=(\bar\omega_n-i/T_2)y_n+\sum_pg^*_{pn}w_p\rho_p,\qquad
+B_p\to B_p+\sum_ng_{pn}y_n ,
+\end{equation}
+propagated with $\rho$. The kernels stay distributed over the ranks; a
+factored kernel costs $2N_GN_{\rm pairs}$ operations per application.
+
+\paragraph{Motion within the bands (module \code{bee\_intraband}).} In the
+length gauge the position operator has a part $i\nabla_\bk$ within the bands.
+With \code{overlap\_file}
+\begin{equation}
+\partial_t\rho_\bk=\dots+\mathbf E(t)\cdot\nabla^{\rm cov}_\bk\rho_\bk,\qquad
+\mathbf E\cdot\nabla_\bk=\sum_i\frac{\mathbf E\cdot\mathbf a_i}{2\pi}
+\partial_{x_i},
+\end{equation}
+where the derivatives along the k mesh are finite differences of fourth
+order (second order below 5 points) of $U_\bk\rho_{\bk+\mathbf b}U_\bk^\dagger$, with $U_\bk$ the
+unitary part of $S(\bk)$ within groups of bands. Neighbouring bands whose
+gap falls below \code{group\_tol} at some $\bk$ form a group (never across
+the gap between occupied and empty bands); the dipole elements within a
+group, which diverge at degeneracies, are part of $U$ and are not used. The
+result does not depend on the phases of the wavefunctions. The mesh must
+resolve the phase of the coherences, $|\mathbf v_c-\mathbf v_v|\,T_2\,\Delta k
+\lesssim1$; the output prints the smallest singular value of $S$.
+
+\paragraph{Relaxation.} $\Gamma\circ(\rho-\rho(0))$ with $1/T_2$
+(\code{t2}) for pairs of an occupied and an empty band, $1/$\code{t2\_intra}
+for the other pairs, single values from \code{t2\_file}, and
+$1/T_1$ (\code{t1}, 0: none) for the occupations. Pairs of states that are
+degenerate at $\bk$ (1\,meV) relax with $1/T_1$ too, because rotations among
+them mix them with the occupations.
 
 \paragraph{Field.} $E(t)=E_0\,s(t-t_c)\cos[\omega_0(t-t_c)]$ with
 $s=\cos^2(\pi x/2\tau)$ for $|x|\le\tau$ (\code{'cos2'}, original),
@@ -866,17 +971,36 @@ $n_c=\sum_\bk w_\bk\sum_{l>n_{\rm occ}}\rho^{ll}_\bk$, $n_v$ likewise;
 \end{equation}
 with $\mathbf v$ from \code{velocity\_file} (or, in the velocity gauge
 with \code{dipole\_elements='all'}, $\mathbf v_l=\mathrm{Re}(-i\mathbf
-D^{ll})$). Interband (\code{current='trace'}):
+D^{ll})\hbar^2/m$). With \code{overlap\_file} all elements within the groups of
+bands belong to $\mathbf J_{\rm intra}$, and the default is
+\code{current='velocity'}: $\mathbf J=\sum_\bk w_\bk\mathrm{Tr}
+[(\rho_\bk-\rho_\bk(0))\mathbf v_\bk]$, $\mathbf v^{lm}=i(\epsilon_l-\epsilon_m)\mathbf D^{lm}$ between
+the groups, which contains the anomalous (Berry curvature) current. Interband (\code{current='trace'}):
 $\mathbf P=\sum_\bk w_\bk\sum_{l\neq m}\rho^{ml}_\bk\mathbf D^{lm}_\bk$
 and $\mathbf J_{\rm inter}=d\mathbf P/dt$ (length gauge), or
 $\mathbf J_{\rm inter}=\sum_\bk w_\bk\sum_{l\neq m}\rho^{ml}_\bk
-(-i\mathbf D^{lm}_\bk)$ (velocity gauge). \code{current='real\_part'}
+(-i\mathbf D^{lm}_\bk)\hbar^2/m$ (velocity gauge), plus the diamagnetic current
+$\alpha\mathbf A(t)$, $\alpha_{ij}=\sum_\bk w_\bk\sum_{vc}2\mathrm{Re}(v^{vc}_i
+v^{cv}_j)/(\epsilon_c-\epsilon_v)$ (the f-sum of the bands of the window, so that
+a constant $\mathbf A$ gives no current). \code{current='real\_part'}
 uses $\mathbf P=\sum_\bk w_\bk\sum_{l\neq m}
 2\,\mathrm{Re}(\mathbf D^{lm}_\bk\rho^{lm}_\bk)$, and
 $\mathbf J=d\mathbf P/dt$ (central differences). The emitted intensity is
 $I(\omega)=|\hat{\mathbf e}\cdot\mathbf J(\omega)|^2$, and also
 $|\mathbf J(\omega)|^2$, $\mathbf J=\mathbf J_{\rm intra}+\mathbf
 J_{\rm inter}$, via \code{bee\_fft}.
+
+\paragraph{Dielectric function (\code{tddft\_epsilon.dat}).} After a weak
+pulse,
+\begin{equation}
+\varepsilon(\omega)=1-\frac{4\pi\,(14.3996\,\mathrm{eV\,\AA})\;
+\hat{\mathbf e}\cdot\mathbf P(\omega)}{V\,E(\omega)},
+\end{equation}
+on the grid \code{omega\_min}, \code{omega\_step}, \code{n\_omega} of
+\code{\&casida} where the pulse has weight ($|E(\omega)|>10^{-3}$ of its
+maximum), with $V$ from \code{cell\_volume}, \code{overlap\_file} or \code{pair\_file}.
+It equals \code{epsilon\_0} of the exciton run with \code{broadening}
+$=\hbar/T_2$ if $T_2\ll$ \code{t\_max}.
 
 \paragraph{Subroutines.} \code{run\_tddft} (driver, loop over angles),
 \code{step} (one RK4/Heun step), \code{deriv} ($d\rho/dt$ for the local
@@ -888,8 +1012,8 @@ $N\omega_0$), \code{setup\_field} (\code{tddft\_field.dat}),
 ``\code{bands (ev)}'' or a table), \code{read\_dipoles} (upper triangle of
 the window from \code{dipole\_file}; real or \code{(re,im)} values; the
 lower triangle from the symmetry of \code{dipole\_kind}),
-\code{set\_velocities}, \code{setup\_interaction} ($G$, $f_{xc}$, memory
-kernel).
+\code{set\_velocities}, \code{set\_rates}, \code{write\_dielectric},
+\code{setup\_interaction} ($f_{xc}$, memory kernel).
 
 \subsection{QED-TDDFT: \code{calculation='qed\_tddft'}}
 Following Ref.~[8], the \code{tddft} run in the length gauge is coupled to $N_m$ quantised

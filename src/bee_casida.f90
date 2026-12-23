@@ -64,7 +64,7 @@ module bee_casida
    use bee_qe,       only: read_energies, read_weights
    implicit none
    private
-   public :: run_casida
+   public :: run_casida, read_poles
 
    interface
       subroutine zheev(jobz, uplo, n, a, lda, w, work, lwork, rwork, info)

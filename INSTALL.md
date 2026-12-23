@@ -103,8 +103,8 @@ nk x n_cond (trion). `solver` in `&casida`:
 
 The full matrix takes 16 n_pairs^2 bytes in total (3.3 GB for 14,400 pairs,
 53 GB for 57,600), shared by the ranks; `'scalapack'` needs about four times
-that. With `kernel_format = 'factored'` in the kernel run, `fxcG` and `vbar`
-are stored as 16 n_G n_pairs bytes (1.1 GB for 1211 G vectors and 57,600
+that. With `kernel_format = 'factored'` in the kernel run, `fxcG`, `vbar`, `LR`
+and `LRC` are stored as 16 n_G n_pairs bytes (1.1 GB for 1211 G vectors and 57,600
 pairs) and the iterative solver never builds the matrix.
 
 * epsilon(omega) needs more Lanczos steps for a smaller `broadening`; the
@@ -112,6 +112,9 @@ pairs) and the iterative solver never builds the matrix.
 * `vectors` holds only the `n_states` lowest states with `'iterative'` and
   `'scalapack'`.
 * `verbosity = 2` prints the convergence of both solvers.
+* `tddft` with `fxc_mode = 'kernel'` multiplies the kernel four times per
+  time step: use `kernel_format = 'factored'`. For `LR`, `g_cutoff` (Ry)
+  sets the number of plane waves; converge it.
 * All ranks of a node share its memory: the kernel output prints the memory
   per rank of the wavefunctions and of one kernel matrix.
 

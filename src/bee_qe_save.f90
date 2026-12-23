@@ -21,7 +21,7 @@ module bee_qe_save
    use bee_hdf5
    implicit none
    private
-   public :: qe_save_read, qe_read_wfc, kmesh_crystal, k_cart_to_crystal
+   public :: read_whole_file, find_tag, get_tag, attr_text, tag_start, qe_save_read, qe_read_wfc, kmesh_crystal, k_cart_to_crystal
 
    type, public :: qe_save
       character(len=256) :: dir = ' '
@@ -39,6 +39,9 @@ module bee_qe_save
       integer  :: nat = 0
       real(dp), allocatable :: tau(:,:)   !< atomic positions (bohr), Cartesian
       character(len=8), allocatable :: atm(:)  !< species of each atom
+      integer  :: ntyp = 0
+      character(len=8),   allocatable :: spname(:)  !< species names
+      character(len=256), allocatable :: spfile(:)  !< and their UPF files
       character(len=4) :: wfc_ext = ' '   !< 'hdf5' or 'dat'
       real(dp), allocatable :: xk(:,:)    !< k-points (1/bohr), Cartesian
       real(dp), allocatable :: wk(:)      !< weights as in QE (sum 2 or 1)
@@ -75,6 +78,20 @@ contains
          s%atm(j) = attr_text(open_tag, 'name')
          read(c, *) s%tau(:,j)
       end do
+      p = p0
+      if (find_tag(x, 'atomic_species', p)) then
+         call get_tag(x, 'atomic_species', p, c, open_tag)
+         s%ntyp = int_attr(open_tag, 'ntyp')
+         allocate(s%spname(s%ntyp), s%spfile(s%ntyp))
+         q = 1
+         do j = 1, s%ntyp
+            call get_tag(c, 'species', q, v, open_tag)
+            s%spname(j) = attr_text(open_tag, 'name')
+            p = 1
+            call get_tag(v, 'pseudo_file', p, open_tag)
+            s%spfile(j) = trim(adjustl(open_tag))
+         end do
+      end if
       do j = 1, 3
          p = p0
          call get_tag(x, 'a'//achar(48 + j), p, c)

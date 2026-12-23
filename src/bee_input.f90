@@ -16,11 +16,14 @@ module bee_input
                       kernel_prefix, w_output_file, g_output_file,         &
                       kernels, pair_type, xc_form, n1, n2, n3, nbnd_file,  &
                       iv, ic, n_val, n_cond, pair_file,                    &
-                      a1, a2, a3, n_min, alpha_lr, minimum_image,          &
+                      a1, a2, a3, n_min, alpha_lr, coulomb_sum,            &
+                      lr_direction, g_cutoff, overlap_output_file,         &
+                      minimum_image,                                       &
                       image_shells, density_source, n_occ, write_nonloc,   &
                       g_bands, pwfn_file, psi_phase, n_g_max, psi_spin,    &
                       psi_normalize, dipole_file, dipole_kind, dipole_tol, &
                       qe_save_dir, k_mesh, k_shift, write_psi, write_dipole, &
+                      write_velocity, velocity_output_file, dipole_nonlocal, &
                       write_density, psi_format, kpoints_file, fxcg_file, &
                       kernel_format
    namelist /casida/  kernel_file, corr_file, w_file, kernel_scale,       &
@@ -45,7 +48,8 @@ module bee_input
                       band_min, band_max, n_occ, dipole_file,              &
                       dipole_format, dipole_unit, gauge, dipole_kind,      &
                       dipole_elements, velocity_file, coupling, scissor,   &
-                      t2, t_max, n_time,                                   &
+                      t2, t2_intra, t1, t2_file, overlap_file, group_tol,  &
+                      cell_volume, kernel_coupling, t_max, n_time,         &
                       propagator, e_max, omega0, envelope, tau, t_center,  &
                       pol_e1, pol_e2, phi_min, phi_max, n_phi, fxc_mode,   &
                       g_file, fxc_file, fxc_static, fxc_shift, n_memory,   &
@@ -161,7 +165,11 @@ contains
 
       select case (calculation)
       case ('kernel', 'density')
-         call keyword(pair_type, 'pair_type', [character(8) :: 'trion', 'exciton'])
+         call keyword(pair_type, 'pair_type', [character(8) :: 'trion', 'exciton', 'window'])
+         call keyword(coulomb_sum, 'coulomb_sum', &
+              [character(8) :: 'periodic', 'slab', 'home'])
+         call require(g_cutoff > 0.0_dp, 'g_cutoff must be > 0')
+         if (minimum_image .or. any(image_shells > 0)) coulomb_sum = 'home'
          call keyword(xc_form, 'xc_form', [character(8) :: 'standard', 'legacy'])
          call keyword(density_source, 'density_source', [character(8) :: 'file', 'psi'])
          call keyword(psi_format, 'psi_format', [character(8) :: 'text', 'binary'])
@@ -175,6 +183,7 @@ contains
                       '&kernel lattice vectors a1, a2, a3 must be set')
          call require(all(image_shells >= 0), 'image_shells must be >= 0')
          if (pair_type == 'trion') then
+            coulomb_sum = 'home'
             call require(.not. minimum_image .and. all(image_shells == 0), &
                'minimum_image and image_shells need pair_type = ''exciton'''// &
                ' (fixed-hole pairs are an isolated-cell model, see the docs)')
@@ -184,6 +193,8 @@ contains
          if (len_trim(kernel_prefix) == 0) then
             if (pair_type == 'trion') then
                kernel_prefix = 'F_tr_kq_'
+            else if (pair_type == 'window') then
+               kernel_prefix = 'F_win_'
             else
                kernel_prefix = 'F_kq_'
             end if
@@ -196,7 +207,10 @@ contains
          if (calculation == 'kernel') then
             if (nbnd_file == 0) nbnd_file = max(iv, ic + n_cond - 1, g_bands(2))
             call require(nbnd_file >= g_bands(2), 'nbnd_file < g_bands(2)')
-            if (len_trim(pair_file) == 0) pair_file = 'pairs.dat'
+            if (len_trim(pair_file) == 0) then
+               pair_file = 'pairs.dat'
+               if (pair_type == 'window') pair_file = 'pairs_window.dat'
+            end if
          end if
       case ('import')
          call keyword(psi_phase, 'psi_phase', &
@@ -321,15 +335,28 @@ contains
          call keyword(propagator, 'propagator', [character(8) :: 'rk4', 'heun'])
          call keyword(envelope, 'envelope', [character(8) :: 'cos2', 'gaussian', 'sech2'])
          call keyword(fxc_mode, 'fxc_mode', &
-              [character(9) :: 'none', 'adiabatic', 'memory'])
+              [character(9) :: 'none', 'kernel', 'adiabatic', 'memory'])
+         call keyword(kernel_coupling, 'kernel_coupling', &
+              [character(8) :: 'auto', 'tda', 'full'])
+         call require(t1 >= 0.0_dp .and. t2_intra >= 0.0_dp, 't1, t2_intra must be >= 0')
+         if (len_trim(overlap_file) > 0) call require(gauge == 'length', &
+             "overlap_file needs gauge = 'length' (the velocity gauge contains"// &
+             " the motion within the bands)")
          if (to_lower(adjustl(current)) == 'eq19') current = 'real_part'
-         call keyword(current, 'current', [character(9) :: 'trace', 'real_part'])
+         if (len_trim(current) == 0) then
+            current = 'trace'
+            if (len_trim(overlap_file) > 0) current = 'velocity'
+         end if
+         call keyword(current, 'current', &
+              [character(9) :: 'trace', 'velocity', 'real_part'])
          call keyword(fft_window, 'fft_window', [character(8) :: 'none', 'hann'])
          if (fxc_mode == 'memory') call require(n_memory > 0 .and. &
              len_trim(fxc_file) > 0, "fxc_mode = 'memory' needs fxc_file and n_memory > 0")
          if (calculation == 'qed_tddft') then
             call require(gauge == 'length', "qed_tddft needs gauge = 'length'")
             call require(n_modes >= 1, '&qed n_modes must be >= 1')
+            call require(fxc_mode /= 'kernel' .or. len_trim(pole_file) == 0, &
+                         'qed_tddft does not take a pole_file')
             call require(omega_mode_min > 0.0_dp .and. &
                          omega_mode_max >= omega_mode_min, &
                          '&qed needs 0 < omega_mode_min <= omega_mode_max')
@@ -360,6 +387,7 @@ contains
          write(stdout, nml=fxc)
       case ('tddft')
          write(stdout, nml=system); write(stdout, nml=tddft)
+         if (fxc_mode == 'kernel') write(stdout, nml=casida)
       case ('qed_tddft')
          write(stdout, nml=system); write(stdout, nml=tddft); write(stdout, nml=qed)
       end select

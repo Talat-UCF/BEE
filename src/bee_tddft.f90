@@ -4,10 +4,14 @@
 !> bands (band_min..band_max) driven by a laser pulse (Alam, Ud Din, Chini
 !> and Turkowski, PRB 106, 235124 (2022)):
 !>
-!>   i d rho_k/dt = [H_k(t), rho_k] - i Gamma o rho_k
+!>   i d rho_k/dt = [H_k(t), rho_k] - i Gamma o (rho_k - rho_k(0))
+!>                  + i F(t) e . grad_k rho_k        (overlap_file)
 !>   H_k(t)       = diag(eps_k) + coupling F(t) M_k + B_k(t)
-!>   B_k(lm)(t)   = sum_{p,a,b} G(l,m,a,b,k,p) U_p(a,b)(t) w(p)
-!>   U_p(t)       = int dt' f_xc(t - t') [rho_p(t') - rho_p(0)]
+!>   B_k(lm)(t)   = sum_{p,a,b} F(klm,pab) w(p) [rho_p(t) - rho_p(0)](a,b)
+!> fxc_mode = 'kernel': F is a kernel of the exciton run (LR, Slater, local,
+!>     corr, fxcG, vbar, f_xc poles; keywords of &casida), see bee_interaction.
+!> fxc_mode = 'adiabatic', 'memory': F = G (contact integrals, g_file) and
+!>     rho_p(t) - rho_p(0) is replaced by int dt' f_xc(t - t') [...](t').
 !>
 !> gauge = 'length'  : F = E(t), M = D . e with D the (Hermitian) dipole
 !>                     matrix (as in the PRB 106, 235124 paper)
@@ -16,7 +20,10 @@
 !>                     of minimal coupling
 !> gauge = 'legacy'  : F = A(t), M = i D . e with D(c,v) = conj(D(v,c)),
 !>                     as in the original BEE TDDFT code (M is not Hermitian)
-!> e is the field polarisation, Gamma(l,m) = 1/t2 for l /= m (dephasing).
+!> e is the field polarisation. Gamma(l,m): 1/t2 for pairs of an occupied and
+!> an empty band, 1/t2_intra for the other pairs, 1/t1 for the occupations.
+!> The length gauge has two parts of the position operator: D between the
+!> bands and, with overlap_file, the motion within the bands (bee_intraband).
 !> Units: energies in eV, times in fs on input (hbar/eV internally), field
 !> in V/A, A = -int E dt in (V/A) hbar/eV; dipoles are converted from
 !> dipole_unit to A (position) or 1/A (nabla, momentum), so that E.D and
@@ -24,10 +31,13 @@
 !> unchanged, as the original code did.
 !> Observables: conduction/valence occupations, intraband current
 !> J_intra = sum_k w sum_l v_l(k) (rho_ll - rho_ll(0)), interband current
-!> ('trace': dP/dt with P = sum_k w Tr'[rho D] in the length gauge,
-!> J = sum_k w Tr'[rho (-i D)] in the velocity gauge; 'real_part': dP/dt with
-!> P = sum_k w sum_{l/=m} 2 Re(D_lm rho_lm)), and the emission spectrum
-!> I(w) = |e . J(w)|^2 together with |J(w)|^2.
+!> ('trace': dP/dt with P = sum_k w Tr'[rho D]; 'velocity': sum_k w Tr'[rho v],
+!> always used in the velocity gauge, where the diamagnetic current is added;
+!> 'real_part': dP/dt with P = sum_k w sum_{l/=m} 2 Re(D_lm rho_lm)), the
+!> emission spectrum I(w) = |e . J(w)|^2 together with |J(w)|^2, and the
+!> dielectric function (weak fields). With overlap_file the current is
+!> Tr[rho v] ('velocity'): J_intra then holds all elements within the groups
+!> of bands, and dP/dt alone would miss the anomalous (Berry) current.
 !>
 !> qed_tddft (length gauge) adds n_modes photon modes q_a(t):
 !>   q_a'' = -w_a^2 q_a + photon_classical w_a lambda P(t)
@@ -44,6 +54,8 @@ module bee_tddft
    use bee_io,  only: open_old, open_new, to_lower
    use bee_qe,  only: read_weights
    use bee_fft, only: time_to_frequency
+   use bee_interaction
+   use bee_intraband
    implicit none
    private
    public :: run_tddft
@@ -52,15 +64,16 @@ module bee_tddft
    real(dp), parameter :: hb2m = 7.619964_dp            !< hbar^2/m_e, eV A^2
 
    integer  :: nb, nv, kfirst, klast, nmem
-   real(dp) :: dt, f_ad
-   logical  :: use_b
-   real(dp),    allocatable :: wk(:), eps(:,:), vel(:,:,:)
+   real(dp) :: dt, f_ad, evec(3), adia(3,3), volume
+   logical  :: use_b, intra
+   integer,     allocatable :: group(:)              ! bands that touch
+   real(dp),    allocatable :: wk(:), eps(:,:), gam(:,:,:)
+   complex(dp), allocatable :: vmat(:,:,:,:)         ! velocity (eV A)
+   complex(dp), allocatable :: ypole(:)              ! amplitudes of the f_xc poles
    real(dp),    allocatable :: ef(:), af(:)          ! E, A on half steps
    complex(dp), allocatable :: dip(:,:,:,:)          ! D(l,m,xyz,k)
-   complex(dp), allocatable :: obm(:,:,:,:)          ! current/polarisation op.
    complex(dp), allocatable :: dk(:,:,:)             ! M_k = coupling op. . e
    real(dp),    allocatable :: fld(:)                ! E or A, half steps
-   complex(dp), allocatable :: gten(:,:,:,:)         ! G(lm,ab,k,p)
    complex(dp), allocatable :: rho0(:,:)
    complex(dp), allocatable :: fmem(:), hist(:,:,:,:), umem(:,:,:)
    ! qed_tddft: photon modes
@@ -76,8 +89,8 @@ contains
       logical, intent(in) :: with_photons
       real(dp), allocatable :: obs(:,:), jt(:,:)
       complex(dp), allocatable :: rho(:,:,:)
-      real(dp) :: phi, evec(3), trace_err, herm_err
-      integer  :: iphi, n, l, uf, ut, us, uh, up
+      real(dp) :: phi, trace_err, herm_err
+      integer  :: iphi, n, l, m, uf, ut, us, uh, up, ue
 
       qed = with_photons
       pre = 'tddft_'
@@ -88,28 +101,41 @@ contains
       dt = (t_max/hbar_evfs)/real(n_time, dp)
       call para_range(1, nk, kfirst, klast)
 
-      allocate(wk(nk), eps(nb, nk), vel(nb, 3, nk), dip(nb, nb, 3, nk), &
-               obm(nb, nb, 3, nk))
+      intra = len_trim(overlap_file) > 0
+      allocate(wk(nk), eps(nb, nk), vmat(nb, nb, 3, nk), dip(nb, nb, 3, nk), group(nb))
       call read_weights(weight_file, nk, wk)
       call read_band_energies()
       eps(nv+1:nb, :) = eps(nv+1:nb, :) + scissor
+      call band_groups(eps, nv, group)
       call read_dipoles()
+      if (intra) then
+         call intraband_setup(nb, group)
+         do m = 1, nb                       ! contained in the overlaps
+            do l = 1, nb
+               if (group(l) == group(m)) dip(l,m,:,:) = zero
+            end do
+         end do
+      end if
       call set_velocities()
+      call set_rates()
       call setup_interaction()
       call setup_field()
       allocate(fld(0:2*n_time))
       if (gauge == 'length') then
          fld = ef
-         obm = dip                          ! P = Tr[rho D]
       else
          fld = af
-         obm = -zi*dip                      ! J = Tr[rho (-i D)] (velocity)
       end if
-      if (current == 'real_part' .or. gauge == 'legacy') obm = dip
+      ! cell volume (A^3) for epsilon
+      volume = cell_volume
+      if (volume <= 0.0_dp .and. intra) volume = overlap_volume()
+      if (volume <= 0.0_dp) volume = pair_volume()
+      volume = volume*bohr_ang**3
+      call set_diamagnetic()
 
       if (qed) call setup_photons()
       allocate(rho0(nb, nb), rho(nb, nb, nk), dk(nb, nb, nk))
-      allocate(obs(0:n_time, 8), jt(0:n_time, 9))
+      allocate(obs(0:n_time, 11), jt(0:n_time, 9), ypole(npole))
       rho0 = zero
       do l = 1, nv
          rho0(l,l) = (1.0_dp, 0.0_dp)
@@ -132,6 +158,8 @@ contains
          ut = open_new(trim(pre)//'time.dat')
          us = open_new(trim(pre)//'spectrum.dat')
          uh = open_new(trim(pre)//'harmonics.dat')
+         ue = 0
+         if (volume > 0.0_dp .and. gauge /= 'legacy') ue = open_new(trim(pre)//'epsilon.dat')
          if (qed) up = open_new('qed_photons.dat')
          write(uh,'(a,i0,a)') '# phi (deg), then I(N w0) = |e.J|^2 for N = 1..', &
                               n_harmonics, ', then |J|^2 for N = 1..n_harmonics'
@@ -154,6 +182,7 @@ contains
             rho(:,:,n) = rho0
          end do
          if (nmem > 0) hist = zero
+         ypole = zero
          if (qed) call start_photons(phi)
          obs = 0.0_dp
          call observables(rho, obs(0,:))
@@ -172,7 +201,8 @@ contains
 
          ! total current J = J_intra + J_inter, columns 1-3; 4-6 intra; 7-9 inter
          jt(:,4:6) = obs(:,3:5)
-         if (current == 'real_part' .or. gauge /= 'velocity') then
+         if (current == 'real_part' .or. (gauge /= 'velocity' .and. &
+             current /= 'velocity')) then
             do l = 1, 3
                jt(1:n_time-1, 6+l) = (obs(2:n_time, 5+l) - obs(0:n_time-2, 5+l))/(2.0_dp*dt)
                jt(0, 6+l) = (obs(1, 5+l) - obs(0, 5+l))/dt
@@ -180,6 +210,11 @@ contains
             end do
          else
             jt(:,7:9) = obs(:,6:8)
+         end if
+         if (gauge == 'velocity') then      ! diamagnetic current of the window
+            do n = 0, n_time
+               jt(n,7:9) = jt(n,7:9) + coupling*af(2*n)*matmul(adia, evec)
+            end do
          end if
          jt(:,1:3) = jt(:,4:6) + jt(:,7:9)
 
@@ -191,6 +226,7 @@ contains
             call write_time(ut, phi, obs, jt)
             call write_spectrum(us, uh, phi, evec, jt)
             if (qed) call write_photons(up, phi)
+            if (ue /= 0) call write_dielectric(ue, phi, obs(:,9:11), jt)
          end if
       end do
 
@@ -198,6 +234,10 @@ contains
          close(ut); close(us); close(uh)
          write(stdout,'(a)') ' written '//trim(pre)//'field.dat '//trim(pre)// &
             'time.dat '//trim(pre)//'spectrum.dat '//trim(pre)//'harmonics.dat'
+         if (ue /= 0) then
+            close(ue)
+            write(stdout,'(a)') ' written '//trim(pre)//'epsilon.dat (weak fields only)'
+         end if
          if (qed) then
             close(up)
             write(stdout,'(a)') ' written qed_photons.dat'
@@ -212,6 +252,7 @@ contains
       integer,     intent(in)    :: n
       complex(dp), intent(inout) :: rho(:,:,:)
       complex(dp), allocatable :: k1(:,:,:), k2(:,:,:), k3(:,:,:), k4(:,:,:)
+      complex(dp), dimension(npole) :: y1, y2, y3, y4
       allocate(k1, k2, k3, k4, mold=rho)
       if (nmem > 0) call memory_update(n, rho)
       if (qed) then
@@ -220,71 +261,74 @@ contains
       end if
       select case (propagator)
       case ('heun')
-         call deriv(2*n,   rho,           k1)
-         call deriv(2*n+2, rho + dt*k1,   k2)
+         call deriv(2*n,   rho,         ypole,         k1, y1)
+         call deriv(2*n+2, rho + dt*k1, ypole + dt*y1, k2, y2)
          rho = rho + 0.5_dp*dt*(k1 + k2)
+         ypole = ypole + 0.5_dp*dt*(y1 + y2)
       case default
-         call deriv(2*n,   rho,                 k1)
-         call deriv(2*n+1, rho + 0.5_dp*dt*k1,  k2)
-         call deriv(2*n+1, rho + 0.5_dp*dt*k2,  k3)
-         call deriv(2*n+2, rho + dt*k3,         k4)
+         call deriv(2*n,   rho,                ypole,                k1, y1)
+         call deriv(2*n+1, rho + 0.5_dp*dt*k1, ypole + 0.5_dp*dt*y1, k2, y2)
+         call deriv(2*n+1, rho + 0.5_dp*dt*k2, ypole + 0.5_dp*dt*y2, k3, y3)
+         call deriv(2*n+2, rho + dt*k3,        ypole + dt*y3,        k4, y4)
          rho = rho + (dt/6.0_dp)*(k1 + 2.0_dp*k2 + 2.0_dp*k3 + k4)
+         ypole = ypole + (dt/6.0_dp)*(y1 + 2.0_dp*y2 + 2.0_dp*y3 + y4)
       end select
    end subroutine step
 
-   !> drho/dt = -i [H(t), rho] - Gamma o rho at half-step index j;
-   !> eph is an extra field (photon field of qed_tddft) added to F(t).
-   subroutine deriv(j, rho, drho, eph)
+   !> drho/dt = -i [H(t), rho] + E . grad_k rho - Gamma o (rho - rho0) at
+   !> half-step index j, and dy/dt of the f_xc poles; eph is an extra field
+   !> (photon field of qed_tddft) added to F(t).
+   subroutine deriv(j, rho, y, drho, dy, eph)
       integer,     intent(in)  :: j
-      complex(dp), intent(in)  :: rho(:,:,:)
-      complex(dp), intent(out) :: drho(:,:,:)
+      complex(dp), intent(in)  :: rho(:,:,:), y(:)
+      complex(dp), intent(out) :: drho(:,:,:), dy(:)
       real(dp),    intent(in), optional :: eph
-      complex(dp), allocatable :: h(:,:), b(:,:,:)
-      integer :: k, l
-      real(dp) :: gam
-      allocate(h(nb,nb))
+      complex(dp), allocatable :: h(:,:), b(:,:,:), rall(:,:,:)
+      real(dp) :: f
+      integer  :: k, l
+      f = coupling*fld(j)
+      if (present(eph)) f = f + eph
+      dy = zero
       if (use_b) then
          allocate(b(nb,nb,nk))
-         call b_term(rho, b)
+         call b_term(rho, y, b, dy)
+         if (npole > 0) dy = -zi*(pole_e*y + dy) - (hbar_evfs/t2)*y
       end if
-      gam = hbar_evfs/t2
+      if (intra) then                       ! neighbours in k of all ranks
+         allocate(rall(nb,nb,nk))
+         rall = zero
+         rall(:,:,kfirst:klast) = rho(:,:,kfirst:klast)
+         call para_sum_raw(rall, size(rall))
+      end if
+      allocate(h(nb,nb))
       drho = zero
       do k = kfirst, klast
-         h = coupling*fld(j)*dk(:,:,k)
-         if (present(eph)) h = h + eph*dk(:,:,k)
+         h = f*dk(:,:,k)
          do l = 1, nb
             h(l,l) = h(l,l) + eps(l,k)
          end do
          if (use_b) h = h + b(:,:,k)
-         drho(:,:,k) = -zi*(matmul(h, rho(:,:,k)) - matmul(rho(:,:,k), h))
-         do l = 1, nb
-            drho(:,l,k) = drho(:,l,k) - gam*rho(:,l,k)
-            drho(l,l,k) = drho(l,l,k) + gam*rho(l,l,k)   ! no decay of rho_ll
-         end do
+         drho(:,:,k) = -zi*(matmul(h, rho(:,:,k)) - matmul(rho(:,:,k), h)) &
+                       - gam(:,:,k)*(rho(:,:,k) - rho0)
+         if (intra) call intraband_term(k, f*evec, rall, drho(:,:,k))
       end do
    end subroutine deriv
 
-   !> B_k = sum_p G(:,:,k,p) U_p w(p), with U_p = f_ad (rho_p - rho0)
-   !> (+ the memory part frozen during the step).
-   subroutine b_term(rho, b)
-      complex(dp), intent(in)  :: rho(:,:,:)
-      complex(dp), intent(out) :: b(:,:,:)
+   !> B = sum F w U with U_p = f_ad (rho_p - rho0) (+ the memory part frozen
+   !> during the step); src: driving term of the f_xc poles.
+   subroutine b_term(rho, y, b, src)
+      complex(dp), intent(in)  :: rho(:,:,:), y(:)
+      complex(dp), intent(out) :: b(:,:,:), src(:)
       complex(dp), allocatable :: u(:,:,:)
-      integer :: k, p
+      integer :: p
       allocate(u(nb,nb,nk))
       u = zero
       do p = kfirst, klast
          u(:,:,p) = f_ad*(rho(:,:,p) - rho0)
+         if (nmem > 0) u(:,:,p) = u(:,:,p) + umem(:,:,p)
       end do
       call para_sum_raw(u, size(u))
-      if (nmem > 0) u = u + umem
-      b = zero
-      do k = kfirst, klast
-         do p = 1, nk
-            b(:,:,k) = b(:,:,k) + wk(p)*reshape(matmul(gten(:,:,k,p), &
-                       reshape(u(:,:,p), [nb*nb])), [nb, nb])
-         end do
-      end do
+      call interaction_apply(wk, u, b, y, src)
    end subroutine b_term
 
    !> Memory part of U at t_n (trapezoid, frozen during the step):
@@ -292,15 +336,10 @@ contains
    subroutine memory_update(n, rho)
       integer,     intent(in) :: n
       complex(dp), intent(in) :: rho(:,:,:)
-      complex(dp), allocatable :: d(:,:,:)
       integer :: j, slot, p
-      allocate(d(nb,nb,nk))
-      d = zero
       do p = kfirst, klast
-         d(:,:,p) = rho(:,:,p) - rho0
+         hist(:,:,p, mod(n, nmem)) = rho(:,:,p) - rho0
       end do
-      call para_sum_raw(d, size(d))
-      hist(:,:,:, mod(n, nmem)) = d
       umem = zero
       do j = 0, min(n, nmem - 1)
          slot = mod(n - j, nmem)
@@ -312,12 +351,15 @@ contains
       end do
    end subroutine memory_update
 
-   !> Observables of the local k-points at one time:
-   !> 1 n_c, 2 n_v, 3-5 J_intra, 6-8 J_inter (velocity gauge) or P.
+   !> Observables of the local k-points at one time: 1 n_c, 2 n_v, 3-5 J_intra
+   !> (diagonal; with overlap_file all elements within the groups of bands),
+   !> 6-8 the other elements of J ('velocity', velocity gauge) or P, 9-11 P.
    subroutine observables(rho, o)
       complex(dp), intent(in)  :: rho(:,:,:)
       real(dp),    intent(out) :: o(:)
+      complex(dp) :: r
       integer :: k, l, m, c
+      logical :: inner
       o = 0.0_dp
       do k = kfirst, klast
          do l = 1, nb
@@ -326,22 +368,98 @@ contains
             else
                o(1) = o(1) + wk(k)*real(rho(l,l,k))
             end if
-            o(3:5) = o(3:5) + wk(k)*vel(l,:,k)*(real(rho(l,l,k)) - real(rho0(l,l)))
          end do
-         do c = 1, 3
-            do m = 1, nb
-               do l = 1, nb
+         do m = 1, nb
+            do l = 1, nb
+               r = wk(k)*(rho(m,l,k) - rho0(m,l))
+               inner = l == m .or. (intra .and. group(l) == group(m))
+               do c = 1, 3
+                  if (inner) o(2+c) = o(2+c) + real(r*vmat(l,m,c,k))
                   if (l == m) cycle
+                  o(8+c) = o(8+c) + real(r*dip(l,m,c,k))
                   if (current == 'real_part' .or. gauge == 'legacy') then
-                     o(5+c) = o(5+c) + wk(k)*2.0_dp*real(obm(l,m,c,k)*rho(l,m,k))
+                     o(5+c) = o(5+c) + wk(k)*2.0_dp*real(dip(l,m,c,k)*rho(l,m,k))
+                  else if (current == 'velocity' .or. gauge == 'velocity') then
+                     if (.not. inner) o(5+c) = o(5+c) + real(r*vmat(l,m,c,k))
                   else
-                     o(5+c) = o(5+c) + wk(k)*real(rho(m,l,k)*obm(l,m,c,k))
+                     o(5+c) = o(5+c) + real(r*dip(l,m,c,k))
                   end if
                end do
             end do
          end do
       end do
    end subroutine observables
+
+   !> Velocity gauge: J_dia = adia . A(t), with the f-sum of the bands of the
+   !> window in place of n_e hbar^2/m, so that a constant A gives no current:
+   !>   adia_ij = sum_k w sum_vc 2 Re(v_vc^i v_cv^j)/(eps_c - eps_v).
+   subroutine set_diamagnetic()
+      integer :: k, v, c, i
+      adia = 0.0_dp
+      if (gauge /= 'velocity') return
+      do k = 1, nk
+         do v = 1, nv
+            do c = nv + 1, nb
+               do i = 1, 3
+                  adia(:,i) = adia(:,i) + wk(k)*2.0_dp*real(vmat(v,c,:,k)*vmat(c,v,i,k)) &
+                                          /(eps(c,k) - eps(v,k))
+               end do
+            end do
+         end do
+      end do
+   end subroutine set_diamagnetic
+
+   !> Dielectric function along the polarisation e from the response to the
+   !> pulse: eps(w) = 1 - 4 pi 14.3996 e.P(w)/(V E(w)) (V in A^3, P in e A per
+   !> cell, E in V/A), on the grid omega_min + j omega_step (&casida) where the
+   !> pulse has weight. Valid for a weak field, and if the response has died
+   !> out at t_max (t2 << t_max). In the velocity gauge P(w) = i J(w)/w; there
+   !> the dephasing also acts on the part of rho that follows A(t), which adds
+   !> to Im eps at small w (use the length gauge for spectra).
+   subroutine write_dielectric(u, phi, p, jt)
+      integer,  intent(in) :: u
+      real(dp), intent(in) :: phi, p(0:,:), jt(0:,:)
+      real(dp), allocatable :: pe(:)
+      complex(dp) :: ew, pw, z, dz
+      complex(dp), allocatable :: ez(:), pz(:)
+      real(dp) :: w, emax
+      integer  :: j, n
+      allocate(pe(0:n_time), ez(n_omega), pz(n_omega))
+      if (gauge == 'velocity') then
+         do n = 0, n_time
+            pe(n) = dot_product(jt(n,1:3), evec)
+         end do
+      else
+         do n = 0, n_time
+            pe(n) = dot_product(p(n,:), evec)
+         end do
+      end if
+      !$omp parallel do private(w, z, dz, ew, pw, n)
+      do j = 1, n_omega
+         w = omega_min + (j-1)*omega_step
+         z = (1.0_dp, 0.0_dp); dz = exp(zi*w*dt)
+         ew = zero; pw = zero
+         do n = 0, n_time
+            ew = ew + z*ef(2*n)
+            pw = pw + z*pe(n)
+            z = z*dz
+         end do
+         if (gauge == 'velocity') pw = zi*pw/max(w, 1.0e-6_dp)      ! P = i J/w
+         ez(j) = ew; pz(j) = pw
+      end do
+      emax = maxval(abs(ez))
+      write(u,'(a,f10.4,a)') '# phi = ', phi, ' deg: dielectric function along the'// &
+         ' polarisation (weak field)'
+      write(u,'(a)') '#   w (eV)     Im eps        Re eps        |E(w)|/max'
+      do j = 1, n_omega
+         if (abs(ez(j)) < 1.0e-3_dp*emax) cycle
+         z = 1.0_dp - 4.0_dp*pi*(hartree_ev*bohr_ang)*pz(j)/(coupling*volume*ez(j))
+         write(u,'(f12.5,2es16.7e3,f10.5)') omega_min + (j-1)*omega_step, aimag(z), &
+            real(z), abs(ez(j))/emax
+      end do
+      write(u,'(a)')
+      write(u,'(a)')
+   end subroutine write_dielectric
 
    ! ============================================== photons (qed_tddft)
 
@@ -429,10 +547,11 @@ contains
       complex(dp), intent(out) :: drho(:,:,:)
       real(dp),    intent(out) :: dq(:), dpq(:)
       real(dp) :: qq, eph, pol
+      complex(dp) :: dy(npole)
       qq = photon_lambda*sum(wph*q)
       eph = 0.0_dp
       if (photon_feedback) eph = -qq
-      call deriv(j, rho, drho, eph)
+      call deriv(j, rho, ypole, drho, dy, eph)         ! no f_xc poles here
       pol = polarisation(rho)
       dq = p
       dpq = -wph**2*q + photon_classical*photon_lambda*wph*pol
@@ -724,67 +843,144 @@ contains
       end subroutine store
    end subroutine read_dipoles
 
-   !> Band velocities for J_intra: velocity_file ("ik band vx vy vz"),
-   !> else (velocity gauge, dipole_elements = 'all') the diagonal of
-   !> p = -i D, else 0.
+   !> Velocity matrix v(l,m) (eV A) for the current. velocity_file holds the
+   !> full matrix of the import run (lines "(re,im)", 1/bohr) or lines
+   !> "ik band vx vy vz" (diagonal, eV A). Without it: p = -i D in the velocity
+   !> gauge, else i (eps_l - eps_m) D_lm with a zero diagonal.
    subroutine set_velocities()
-      integer :: u, ios, k, ib, l
-      real(dp) :: v(3)
-      vel = 0.0_dp
+      character(len=512) :: line
+      real(dp) :: v(3), x(1)
+      integer :: u, ios, k, ib, jb, c, l, m
+      logical :: full, off
+      full = .false.
+      vmat = zero
+      if (gauge == 'velocity') vmat = -zi*hb2m*dip
       if (len_trim(velocity_file) > 0) then
          if (ionode) then
             u = open_old(velocity_file)
-            do
-               read(u, *, iostat=ios) k, ib, v
-               if (ios /= 0) exit
-               if (k < 1 .or. k > nk .or. ib < band_min .or. ib > band_max) cycle
-               vel(ib-band_min+1, :, k) = v
-            end do
+            read(u, '(a)') line
+            full = index(line, '(') > 0
+            rewind(u)
+            if (full) then
+               do k = 1, nk
+                  do ib = 1, nbnd_total
+                     do jb = 1, nbnd_total
+                        do c = 1, 3
+                           read(u, '(a)', iostat=ios) line
+                           if (ios /= 0) call bee_error('set_velocities', &
+                              'unexpected end of '//trim(velocity_file))
+                           if (min(ib,jb) < band_min .or. max(ib,jb) > band_max) cycle
+                           vmat(ib-band_min+1, jb-band_min+1, c, k) = &
+                              read_number(line)*hb2m/bohr_ang
+                        end do
+                     end do
+                  end do
+               end do
+            else
+               do
+                  read(u, *, iostat=ios) k, ib, v
+                  if (ios /= 0) exit
+                  if (k < 1 .or. k > nk .or. ib < band_min .or. ib > band_max) cycle
+                  vmat(ib-band_min+1, ib-band_min+1, :, k) = v
+               end do
+            end if
             close(u)
          end if
-         call para_bcast(vel(:,1,:)); call para_bcast(vel(:,2,:))
-         call para_bcast(vel(:,3,:))
-      else if (dipole_elements == 'all' .and. gauge == 'velocity') then
-         do k = 1, nk
-            do l = 1, nb
-               vel(l,:,k) = real(-zi*dip(l,l,:,k))
-            end do
-         end do
-      else if (ionode) then
+         x = merge(1.0_dp, 0.0_dp, full)
+         call para_bcast(x)
+         full = x(1) > 0.5_dp
+         call para_bcast_raw(vmat, size(vmat))
+      else if (ionode .and. .not. (gauge == 'velocity' .and. dipole_elements == 'all')) then
          write(stdout,'(a)') ' note: no velocity_file: the intraband current'// &
             ' is zero'
       end if
+      if (gauge == 'velocity') return
+      ! between different groups v = i [H, r], with the energies of this run
+      off = .false.
+      do m = 1, nb
+         do l = 1, nb
+            if (l == m) cycle
+            if (group(l) == group(m) .and. intra) then
+               off = .true.
+               cycle
+            end if
+            do k = 1, nk
+               vmat(l,m,:,k) = zi*(eps(l,k) - eps(m,k))*dip(l,m,:,k)
+            end do
+         end do
+      end do
+      if (off .and. .not. full .and. ionode) write(stdout,'(a)') ' WARNING: groups of'// &
+         ' several bands need the full velocity matrix (velocity_matrix.dat of the'// &
+         ' import run) as velocity_file; their current is incomplete'
    end subroutine set_velocities
 
-   !> G tensor, f_xc and the memory kernel for the B term.
+   !> Dephasing and decay rates (hbar/eV)^-1: g(l,m,k) damps rho_lm - rho0_lm.
+   !> 1/t2 for v-c pairs, 1/t2_intra for v-v and c-c pairs, 1/t1 for the
+   !> occupations and for pairs that are degenerate at k (they mix freely with
+   !> the occupations when the degenerate states are rotated). t2_file: lines
+   !> "l m T2(fs)" for single pairs of bands.
+   subroutine set_rates()
+      real(dp), parameter :: degenerate = 1.0e-3_dp       ! eV
+      real(dp), allocatable :: r(:,:)
+      real(dp) :: t, r1
+      integer  :: l, m, k, u, ios
+      allocate(gam(nb, nb, nk), r(nb, nb))
+      r1 = 0.0_dp
+      if (t1 > 0.0_dp) r1 = hbar_evfs/t1
+      r = hbar_evfs/t2
+      if (t2_intra > 0.0_dp) then
+         r(1:nv, 1:nv) = hbar_evfs/t2_intra
+         r(nv+1:, nv+1:) = hbar_evfs/t2_intra
+      end if
+      if (len_trim(t2_file) > 0) then
+         if (ionode) then
+            u = open_old(t2_file)
+            do
+               read(u, *, iostat=ios) l, m, t
+               if (ios /= 0) exit
+               if (min(l,m) < band_min .or. max(l,m) > band_max .or. l == m) cycle
+               if (t <= 0.0_dp) call bee_error('set_rates', 'T2 <= 0 in '//trim(t2_file))
+               r(l-band_min+1, m-band_min+1) = hbar_evfs/t
+               r(m-band_min+1, l-band_min+1) = hbar_evfs/t
+            end do
+            close(u)
+         end if
+         call para_bcast(r)
+      end if
+      do k = 1, nk
+         gam(:,:,k) = r
+         do m = 1, nb
+            do l = 1, nb
+               if (l == m .or. ((l <= nv .eqv. m <= nv) .and. &
+                   abs(eps(l,k) - eps(m,k)) < degenerate)) gam(l,m,k) = r1
+            end do
+         end do
+      end do
+      if (ionode) then
+         write(stdout,'(a,f10.4,a,f10.4,a)') ' dephasing: T2 =', t2, ' fs (v-c), ', &
+            merge(t2_intra, t2, t2_intra > 0.0_dp), ' fs (v-v, c-c)'
+         if (t1 > 0.0_dp) then
+            write(stdout,'(a,f12.4,a)') ' decay of the occupations: T1 =', t1, ' fs'
+         else
+            write(stdout,'(a)') ' decay of the occupations: none (t1 = 0)'
+         end if
+         if (t1 > 0.0_dp .and. minval(r) < 0.5_dp*r1*(1.0_dp - 1.0e-9_dp)) &
+            write(stdout,'(a)') ' WARNING: a dephasing time is longer than 2 t1:'// &
+            ' occupations outside 0..1 are possible'
+      end if
+   end subroutine set_rates
+
+   !> f_xc, the memory kernel and the pair kernels of the B term.
    subroutine setup_interaction()
       real(dp), allocatable :: w(:), fr(:), fi(:)
       real(dp) :: x
-      character(len=512) :: line
-      complex(dp) :: z
-      integer :: u, ios, k, p, l, m, a, b, nw, i, j, i0
+      integer :: u, ios, nw, i, j, i0
       use_b = (fxc_mode /= 'none')
       nmem  = 0
       if (.not. use_b) return
-      allocate(gten(nb*nb, nb*nb, nk, nk))
-      gten = zero
-      if (ionode) then
-         u = open_old(g_file)
-         do
-            read(u, '(a)', iostat=ios) line
-            if (ios /= 0) exit
-            if (len_trim(line) == 0 .or. line(1:1) == '#') cycle
-            read(line, *, iostat=ios) k, p, l, m, a, b, z
-            if (ios /= 0) call bee_error('setup_interaction', 'bad line in '// &
-                                         trim(g_file)//': '//trim(line))
-            if (min(l,m,a,b) < band_min .or. max(l,m,a,b) > band_max) cycle
-            l = l - band_min + 1; m = m - band_min + 1
-            a = a - band_min + 1; b = b - band_min + 1
-            gten(l + nb*(m-1), a + nb*(b-1), k, p) = z
-         end do
-         close(u)
-      end if
-      call para_bcast_raw(gten, size(gten))
+      call interaction_setup(fxc_mode /= 'kernel', nv)
+      f_ad = 1.0_dp
+      if (fxc_mode == 'kernel') return
 
       ! f_xc(w) from an fxc run (w, Re f, Im f), or fxc_static
       f_ad = fxc_static
@@ -814,7 +1010,8 @@ contains
          f_ad = fr(i0)
          if (fxc_mode == 'memory') then
             nmem = n_memory
-            allocate(fmem(0:nmem-1), hist(nb,nb,nk,0:nmem-1), umem(nb,nb,nk))
+            allocate(fmem(0:nmem-1), hist(nb,nb,kfirst:klast,0:nmem-1), &
+                     umem(nb,nb,kfirst:klast))
             ! f(t) = (1/2pi) int dw f(w) e^{-iwt}; a causal response
             ! kernel is real in time, so the real part is kept (this
             ! keeps B, and therefore rho, Hermitian)

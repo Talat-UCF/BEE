@@ -47,8 +47,10 @@ module bee_variables
    character(len=len_path) :: kernel_prefix       = ' '
    character(len=len_path) :: w_output_file       = 'W_kq.dat'
    character(len=len_path) :: g_output_file       = 'G_kp.dat'
+   !> kernels = 'overlap': <u_nk|u_m,k+b> between neighbouring k-points
+   character(len=len_path) :: overlap_output_file = 'overlaps.dat'
    !> space separated list of: local LDA GEA PW91 PBE corr LR Slater W G
-   !> fxcG vbar poles
+   !> fxcG vbar poles LRC contact overlap
    character(len=256) :: kernels = 'LR'
    !> kernels 'fxcG' and 'vbar' (exciton pairs): f_xc(G,G') at q -> 0 and
    !> |q+G| of a Yambo run, converted by tools/fxc_to_bee.py; kernel 'poles':
@@ -56,6 +58,8 @@ module bee_variables
    character(len=len_path) :: fxcg_file = 'fxc_bee.bin'
    !> 'trion'  : B(r,k) = psi_{ic,k}(r) psi*_{iv,k_ref}(r)  (hole fixed)
    !> 'exciton': B(r,k) = psi_{ic,k}(r) psi*_{iv,k}(r)      (vertical)
+   !> 'window' : B = psi_{l,k}(r) psi*_{m,k}(r) for all bands l, m of
+   !>            iv-n_val+1 .. ic+n_cond-1 (the interaction of 'tddft')
    character(len=16) :: pair_type = 'trion'
    !> 'standard': textbook GEA/PW91/PBE/PW92 and PGG (Slater) kernels
    !> 'legacy'  : formulas of the original codes (old results)
@@ -75,7 +79,22 @@ module bee_variables
    real(dp) :: n_min = 1.0e-12_dp      !< density below which f_xc = 0
    !> long-range kernel f(q) = -alpha_lr/q^2, i.e. -alpha_lr/(4 pi |r-r'|)
    real(dp) :: alpha_lr = 4.0_dp*pi
-   !> exciton pairs only: nearest periodic image of r' ...
+   !> Coulomb sum of the LR kernel, exciton and window pairs:
+   !> 'periodic': the crystal, sum over all G /= 0 of 4 pi/G^2 (and the
+   !>             q -> 0 term if lr_direction is set)
+   !> 'slab'    : the same with the interaction cut off between the periodic
+   !>             images of a layer (vacuum along a3); no q -> 0 term
+   !> 'home'    : 1/|r - r'| inside one unit cell only (the original code;
+   !>             depends on where the cell is cut). Trion pairs always use it
+   character(len=8) :: coulomb_sum = 'periodic'
+   !> direction of q -> 0 in the LR ('periodic') and LRC kernels: the
+   !> polarisation of the light; 0 0 0 = LR without the q -> 0 term. This
+   !> term, -alpha_lr/q^2 at G = 0, is strong: it needs the small alpha_lr
+   !> of an LRC kernel (about 0.2 for Si), not the default 4 pi
+   real(dp) :: lr_direction(3) = 0.0_dp
+   !> plane waves |G|^2 < g_cutoff (Ry) in the factored kernels LR and contact
+   real(dp) :: g_cutoff = 10.0_dp
+   !> 'home' only: nearest periodic image of r' ...
    logical  :: minimum_image = .false.
    !> ... or the sum over images R = n1 a1 + n2 a2 + n3 a3, |ni| <= shells(i)
    integer  :: image_shells(3) = 0
@@ -111,15 +130,23 @@ module bee_variables
    integer  :: k_shift(3) = 0          !< 0 or 1, as in QE K_POINTS automatic
    logical  :: write_psi     = .true.  !< 'import': psi_file
    logical  :: write_dipole  = .true.  !< 'import': dipole_file
+   !> 'import': the velocity matrix of all bands (needed by tddft for the
+   !> current of the electrons moving within the bands)
+   logical  :: write_velocity = .true.
+   character(len=len_path) :: velocity_output_file = 'velocity_matrix.dat'
+   !> 'import': add the non-local pseudopotential to dipoles and velocities,
+   !> v = p + i[V_nl, r] (norm-conserving UPF files of the save directory)
+   logical  :: dipole_nonlocal = .true.
    logical  :: write_density = .true.  !< 'import': density_file
    !> psi_file format: 'text' ("(re,im)" lines) or 'binary' (stream file,
    !> about 4 times smaller and much faster; read by every later step)
    character(len=8) :: psi_format = 'text'
    character(len=len_path) :: kpoints_file = 'kpoints.dat'
    !> kernel files: 'text' (lines "i j (re,im)"), 'binary' (stream file),
-   !> 'auto' (text up to 3000 pairs, else binary) or 'factored' (fxcG and
-   !> vbar as y^H M y, a much smaller file for the iterative solver; the
-   !> other kernels as 'auto'). The exciton/trion runs recognise the format
+   !> 'auto' (text up to 3000 pairs, else binary; 'factored' for window
+   !> pairs) or 'factored' (fxcG, vbar, LR, LRC and contact as y^H M y, a much
+   !> smaller file for the iterative solver and for tddft; the other kernels
+   !> as 'auto'). The exciton, trion and tddft runs recognise the format
    character(len=8) :: kernel_format = 'auto'
 
    ! ============================================================ &casida
@@ -256,12 +283,25 @@ module bee_variables
    !> 'offdiag': every l /= m pair of the window; 'all': also l = m;
    !> 'vc': only valence-conduction pairs
    character(len=16) :: dipole_elements = 'offdiag'
-   character(len=len_path) :: velocity_file = ' ' !< "ik band vx vy vz"
+   !> velocities for the current: velocity_matrix.dat of the import run (all
+   !> elements, 1/bohr), or lines "ik band vx vy vz" (diagonal, eV A)
+   character(len=len_path) :: velocity_file = ' '
+   !> overlaps.dat of the kernel run (kernels = 'overlap'): the electrons
+   !> also move within the bands (length gauge); ' ' = they do not
+   character(len=len_path) :: overlap_file  = ' '
+   !> eV: neighbouring bands closer than this at any k-point form a group,
+   !> within which the overlaps replace the dipole matrix (overlap_file)
+   real(dp) :: group_tol = 0.05_dp
+   !> bohr^3, for tddft_epsilon.dat; 0 = from overlap_file or pair_file
+   real(dp) :: cell_volume = 0.0_dp
    real(dp) :: coupling = 1.0_dp      !< extra factor on the field term
    !> eV, added to every conduction band (bands n_occ+1..band_max); it
    !> opens the gap by this amount (negative values close it)
    real(dp) :: scissor  = 0.0_dp
-   real(dp) :: t2       = 3.291_dp    !< fs, dephasing of rho_lm (l /= m)
+   real(dp) :: t2       = 3.291_dp    !< fs, dephasing of v-c coherences
+   real(dp) :: t2_intra = 0.0_dp      !< fs, of v-v and c-c ones; 0 = t2
+   real(dp) :: t1       = 0.0_dp      !< fs, decay of the occupations; 0 = off
+   character(len=len_path) :: t2_file = ' ' !< lines "l m T2(fs)" for single pairs
    real(dp) :: t_max    = 131.64_dp   !< fs
    integer  :: n_time   = 65536       !< time steps
    character(len=8) :: propagator = 'rk4'  !< 'rk4' or 'heun'
@@ -274,17 +314,25 @@ module bee_variables
    real(dp) :: pol_e2(3) = [0.0_dp, 0.0_dp, 1.0_dp] !< ... + sin(phi) e2
    real(dp) :: phi_min = 0.0_dp, phi_max = 90.0_dp   !< degrees
    integer  :: n_phi   = 1
-   !> many-body term B = sum G U w: 'none', 'adiabatic' or 'memory'
+   !> interaction B: 'none'; 'kernel': the kernels of the exciton run, given
+   !> by the keywords of &casida (kernel_file, corr_file, x_corr, kernel_scale,
+   !> epsilon, pair_file, pole_file); 'adiabatic' or 'memory': f_xc times the
+   !> contact integrals of g_file (kernels = 'contact' with pair_type =
+   !> 'window' and its pair_file, or the text file of kernels = 'G')
    character(len=16) :: fxc_mode = 'none'
+   !> 'tda' (pairs of pair_type 'exciton'), 'full' (pairs of 'window':
+   !> excitations and de-excitations coupled) or 'auto' (by the pairs)
+   character(len=8)  :: kernel_coupling = 'auto'
    character(len=len_path) :: g_file = 'G_kp.dat'
    character(len=len_path) :: fxc_file = ' '     !< f_xc(omega) (fxc run)
    real(dp) :: fxc_static = 0.0_dp    !< f_xc(omega=0) if fxc_file is blank
    real(dp) :: fxc_shift  = 0.0_dp    !< added to f_xc(0) (old code: -U_eff)
    integer  :: n_memory   = 0         !< memory steps ('memory')
-   !> 'trace': J_inter = dP/dt, P = sum_k w Tr'[rho D] (length gauge) or
-   !>          J_inter = sum_k w Tr'[rho (-i D)] (velocity gauge)
+   !> 'trace'   : J_inter = dP/dt, P = sum_k w Tr'[rho D] (length gauge)
+   !> 'velocity': J_inter = sum_k w Tr'[rho v] (default with overlap_file;
+   !>             always in the velocity gauge)
    !> 'real_part': J_inter = dP/dt, P = sum_k w sum_{l/=m} 2 Re(D_lm rho_lm)
-   character(len=16) :: current = 'trace'
+   character(len=16) :: current = ' '      !< ' ' = 'trace' or 'velocity'
    character(len=8)  :: fft_window = 'none' !< 'none' or 'hann'
    integer  :: n_harmonics  = 15
    integer  :: output_every = 16      !< time stride of tddft_time.dat

@@ -623,14 +623,19 @@ contains
    !>   'nabla'   : <n|grad|m> = i p_nm           (1/bohr)
    !>   'legacy'  : sum_G conj(C_n) C_m G / (e_m - e_n)^2, n /= m
    !>               (the formula of the original BEE_dipoles.f90; uses gv)
-   !> The position form uses [H, r] = -i p (atomic units), i.e. it neglects
-   !> the commutator of r with a non-local pseudopotential.
-   subroutine dipole_block(uo, kind, tol, kg, gv, cb, es, pmax)
+   !> [H, r] = -i p (atomic units) holds for a local potential. With vnl, the
+   !> matrix elements of i[V_nl, r] (bee_pseudo), p is replaced by the
+   !> velocity v = p + i[V_nl, r] in all forms but 'legacy'. uv (> 0): unit
+   !> to which v (or p) is written in the layout of dipole_file. uo = 0: no
+   !> dipole output.
+   subroutine dipole_block(uo, kind, tol, kg, gv, cb, es, pmax, vnl, uv)
       integer,          intent(in)    :: uo
       character(len=*), intent(in)    :: kind
       real(dp),         intent(in)    :: tol, kg(:,:), gv(:,:), es(:)
       complex(dp),      intent(in)    :: cb(:,:)
       real(dp),         intent(inout) :: pmax
+      complex(dp), optional, intent(in) :: vnl(:,:,:)
+      integer,     optional, intent(in) :: uv
       complex(dp), allocatable :: p(:,:,:), d(:,:,:), c(:)
       real(dp) :: de
       integer  :: nb, n, m, j
@@ -648,6 +653,11 @@ contains
             end do
          end do
       end do
+      if (present(vnl) .and. kind /= 'legacy') p = p + vnl
+      if (present(uv)) then
+         if (uv /= 0) call write_blocks(uv, p)
+      end if
+      if (uo == 0) return
       d = zero
       do m = 1, nb
          do n = 1, nb
@@ -665,14 +675,21 @@ contains
          end do
       end do
       pmax = max(pmax, maxval(abs(d)))
-      do n = 1, nb
-         do m = 1, nb
-            do j = 1, 3
-               write(uo,'("(",es24.15e3,",",es24.15e3,")")') &
-                  real(d(n,m,j)), aimag(d(n,m,j))
+      call write_blocks(uo, d)
+   contains
+      subroutine write_blocks(u, a)
+         integer,     intent(in) :: u
+         complex(dp), intent(in) :: a(:,:,:)
+         integer :: i1, i2, i3
+         do i1 = 1, nb
+            do i2 = 1, nb
+               do i3 = 1, 3
+                  write(u,'("(",es24.15e3,",",es24.15e3,")")') &
+                     real(a(i1,i2,i3)), aimag(a(i1,i2,i3))
+               end do
             end do
          end do
-      end do
+      end subroutine write_blocks
    end subroutine dipole_block
 
    !> Advance unit u to just after the next line containing key

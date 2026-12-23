@@ -9,12 +9,24 @@
 !>     F(k,q) = dV^2 sum_{r/=r'} B*(r,k) g(r,r')/|r-r'| B(r',q)
 !>              + c_self g(r,r) sum_r B*(r,k) B(r,q)
 !>       LR    : g = -alpha_lr/(4 pi)            (f(q) = -alpha_lr/q^2)
+!>               with coulomb_sum = 'home'; for exciton and window pairs the
+!>               default is the Coulomb sum of the crystal ('periodic')
+!>                 F(p,q) = -(alpha_lr/4 pi) (1/V) sum_{G/=0} v(G) y_p*(G) y_q(G)
+!>                          -(alpha_lr/V) (e.d_p)* (e.d_q),
+!>               y_p(G) = int B(r,p) exp(-iG.r), d_p = <v|r|c>, v = 4 pi/G^2, e =
+!>               lr_direction (the G = 0 term for q -> 0 along e), or of a layer
+!>               ('slab': v cut off along a3, no G = 0 term)
+!>       LRC   : only the G = 0 term, f = -alpha_lr/q^2 for G = G' = 0
 !>       Slater: g = -n_nl(r,r')/(2 n(r) n(r'))  (PGG, xc_form='standard')
 !>               g = -2 n_nl(r,r')/(n(r) n(r'))  (xc_form = 'legacy')
 !>  electron-electron (trion) term:    W
 !>     W(k,q) = dV sum_r psi_c*(r,k) V_ref(r) psi_c(r,q)
 !>  TDDFT interaction tensor:          G
 !>     G(l,m,a,b,k,p) = dV sum_r psi*_lk(r) psi_mk(r) psi_ap(r) psi*_bp(r)
+!>  contact interaction (for f_xc(t) of tddft):  contact
+!>     F(p,q) = int B*(r,p) B(r,q) = (1/V) sum_G y_p*(G) y_q(G), i.e. G for the
+!>     pairs of the basis, factored (|G|^2 < g_cutoff)
+!>  overlaps between neighbouring k-points:  overlap  (see write_overlaps)
 !>  plane-wave kernels (exciton pairs, q -> 0; fxcg_file):  fxcG, vbar
 !>     F(p,q) = (1/V) sum_GG' rho_p(G) f*(G,G') rho*_q(G')  (the kernel in
 !>     BEE's pair basis conj(psi_v) psi_c, whose densities are rho*_p)
@@ -31,7 +43,8 @@
 !>
 !> Pair amplitude B(r,p) = psi_{c,k}(r) psi*_{v,k_ref}(r) for
 !> pair_type = 'trion' (hole fixed at k_ref) and psi_{c,k} psi*_{v,k}
-!> for pair_type = 'exciton' (vertical pairs). The pairs p = (k, v, c)
+!> for pair_type = 'exciton' (vertical pairs). pair_type = 'window' takes all
+!> bands iv-n_val+1..ic+n_cond-1 for v and for c. The pairs p = (k, v, c)
 !> run over the valence bands v = iv-n_val+1..iv and the conduction bands
 !> c = ic..ic+n_cond-1 (n_val = n_cond = 1: one pair per k-point, p = k), in the
 !> order of pair_index; they are listed in pair_file. c_self =
@@ -51,10 +64,10 @@ module bee_kernels
    private
    public :: run_kernels
 
-   integer, parameter :: nknown = 13
+   integer, parameter :: nknown = 16
    character(len=*), parameter :: known(nknown) = [character(len=8) :: &
         'local', 'lda', 'gea', 'pw91', 'pbe', 'corr', 'lr', 'slater', 'w', 'g', &
-        'fxcg', 'vbar', 'poles']
+        'fxcg', 'vbar', 'poles', 'lrc', 'contact', 'overlap']
    character(len=*), parameter :: suffix(8) = [character(len=8) :: &
         'localx', 'LDAx', 'GEAx', 'PW91x', 'PBEx', 'corr', 'LR', 'Slater']
    integer, parameter :: nblk = 256  !< pairs handled at a time (bee_pairs)
@@ -85,10 +98,19 @@ contains
       logical  :: need_pairs
 
       call parse_kernel_list(kernels, want)
-      need_pairs = any(want(1:9)) .or. any(want(11:13))
-      if (need_pairs) call require_bands(want(9))
-      if (any(want(11:13)) .and. pair_type /= 'exciton') call bee_error( &
-         'run_kernels', 'kernels fxcG, vbar and poles need pair_type = ''exciton''')
+      need_pairs = any(want(1:9)) .or. any(want(11:15))
+      if (need_pairs .or. want(16)) call require_bands(want(9))
+      if ((any(want(11:15)) .and. pair_type == 'trion') .or. (want(13) .and. &
+          pair_type /= 'exciton')) call bee_error('run_kernels', &
+         'kernels fxcG, vbar, LRC and contact need pair_type = ''exciton'''// &
+         ' or ''window'', poles needs ''exciton''')
+      if (pair_type == 'window') then
+         if (want(9)) call bee_error('run_kernels', 'kernel W is for trion pairs')
+         i = ic + n_cond - 1                    ! all bands for v and for c
+         ic = min(ic, iv - n_val + 1)
+         iv = max(iv, i)
+         n_cond = iv - ic + 1; n_val = n_cond
+      end if
 
       call grid_setup(n1, n2, n3, a1, a2, a3, g)
       if (ionode) then
@@ -118,7 +140,7 @@ contains
             ' pair densities summed over spin'
          if (ionode) write(stdout,'(a,f9.3,a,f9.3,a)') ' memory per MPI rank: ', &
             16.0e-9_dp*size(w%psi, kind=i8), ' GB wavefunctions, ', &
-            16.0e-9_dp*np*(c1 - c0 + 1), ' GB per full kernel matrix'
+            16.0e-9_dp*np*real(c1 - c0 + 1, dp), ' GB per full kernel matrix'
          call lap_time('wavefunctions read')
       end if
 
@@ -165,7 +187,10 @@ contains
          end if
       end if
 
-      allocate(fr(g%nr), f(np, merge(c1 - c0 + 1, 0, need_pairs)))
+      ! the matrix is not needed if all kernels are written as factors
+      allocate(fr(g%nr), f(np, merge(c1 - c0 + 1, 0, any(want(1:6)) .or. any(want(8:9)) &
+                                     .or. (any(want(11:12)) .or. any(want(14:15)) .or. &
+                                           want(7)) .and. .not. use_factors(want(7)))))
       ! ---------------------------------------------------- local kernels
       do k = 1, 6
          if (.not. want(k)) cycle
@@ -183,11 +208,20 @@ contains
       !   K(r,r') = sum_R g(r,r')/|r - r' - R|  (R = 0 excluded at r = r')
       !   + c_self g(r,r) delta(r,r')
       call image_list(shifts)
-      if (want(7)) then
-         call coulomb_setup(g, shifts, minimum_image, coul)
-         fr = -(alpha_lr/(4.0_dp*pi))*c_self
+      if (want(7) .and. ionode) write(stdout,'(a)') ' LR: Coulomb sum '''// &
+         trim(coulomb_sum)//''''
+      if (want(7) .and. .not. use_factors(.true.)) then
+         if (coulomb_sum == 'home') then
+            call coulomb_setup(g, shifts, minimum_image, coul)
+            fr = -(alpha_lr/(4.0_dp*pi))*c_self
+         else
+            call coulomb_periodic(g, coulomb_sum == 'slab', coul)
+            fr = 0.0_dp
+         end if
          call assemble_kernel(g, w, .false., np, k_coulomb, fr, &
                               -(alpha_lr/(4.0_dp*pi))*g%dv**2, nblk, f, coul=coul)
+         if (coulomb_sum == 'periodic' .and. any(lr_direction /= 0.0_dp)) &
+            call add_head(g, np, f)
          call write_kernel(suffix(7), np, f)
       end if
       if (want(8)) then
@@ -236,9 +270,13 @@ contains
 
       ! ------------------------------------- plane-wave kernels (q -> 0)
       if (any(want(11:13))) call gspace_kernels(g, w, np, want(11), want(12), want(13), f)
+      if (want(14) .or. want(15) .or. (want(7) .and. use_factors(.true.))) call &
+         planewave_kernels(g, w, np, want(7) .and. use_factors(.true.), want(14), &
+                           want(15), f)
 
       ! ------------------------------------------ TDDFT interaction G
       if (want(10)) call g_tensor(g)
+      if (want(16)) call write_overlaps(g)
    end subroutine run_kernels
 
    !> Kernel matrices as text files ('auto': up to 3000 pairs) or binary.
@@ -246,6 +284,15 @@ contains
       integer, intent(in) :: np
       text_format = kernel_format == 'text' .or. (kernel_format /= 'binary' .and. np <= 3000)
    end function text_format
+
+   !> Write the kernels that have factors as factors? (LR only with the
+   !> Coulomb sum of the crystal or of a layer.)
+   logical function use_factors(lr)
+      logical, intent(in) :: lr
+      use_factors = kernel_format == 'factored' .or. &
+                    (kernel_format == 'auto' .and. pair_type == 'window')
+      if (lr .and. coulomb_sum == 'home') use_factors = .false.
+   end function use_factors
 
    !> Print a message with the wall time since the previous call.
    subroutine lap_time(msg)
@@ -360,7 +407,7 @@ contains
          end do
          if (.not. found) call bee_error('parse_kernel_list', &
             'unknown kernel "'//s(i0:i1)//'"; use local LDA GEA PW91 PBE '// &
-            'corr LR Slater W G fxcG vbar poles')
+            'corr LR Slater W G fxcG vbar poles LRC contact overlap')
          i0 = i1 + 1
       end do
       if (.not. any(want)) call bee_error('parse_kernel_list', &
@@ -556,7 +603,7 @@ contains
          if (ionode) write(stdout,'(a,es10.3,a,es10.3,a,es10.3)') ' '//name// &
             ': mean |F(p,p)| =', s(2)/n, ' Ha, cancellation sum|terms|/|F(p,p)|:'// &
             ' all pairs', s(1)/max(s(2), tiny(1.0_dp)), ', largest', maxval(rat)
-         if (kernel_format == 'factored') then
+         if (use_factors(.false.)) then
             fname = trim(kernel_prefix)//name//'.dat'
             call write_factors(fname, n, m, y)
             call lap_time('written '//trim(fname)//' (factored)')
@@ -603,35 +650,259 @@ contains
             ' eV, max |g| =', maxval(abs(gc)), ' Ha^(1/2)'
          write(stdout,'(a)') ' written '//trim(fname)
       end subroutine pole_couplings
+   end subroutine gspace_kernels
 
-      !> d(:,p) = <v k|r|c k> (bohr) of pair p from dipole_file: for each k,
-      !> n, m (nbnd_file bands) three lines "(re,im)" = <n|r|m>_x,y,z
-      subroutine pair_dipoles(d)
-         complex(dp), intent(out) :: d(:,:)
-         complex(dp), allocatable :: dk(:,:,:)
-         complex(dp) :: z
-         integer :: ud, k, nb, mb, j, jv, jc
-         allocate(dk(3, nbnd_file, nbnd_file))
-         ud = open_old(dipole_file)
-         do k = 1, nk
-            do nb = 1, nbnd_file
-               do mb = 1, nbnd_file
-                  do j = 1, 3
-                     read(ud, *, iostat=ios) z
-                     if (ios /= 0) call bee_error('gspace_kernels', trim(dipole_file)// &
-                        ' is shorter than nk x nbnd_file^2 x 3 lines')
-                     dk(j, mb, nb) = z
-                  end do
-               end do
-            end do
-            do jv = 1, n_val
-               do jc = 1, n_cond
-                  d(:, pair_index(k, jv, jc)) = dk(:, ic+jc-1, iv-n_val+jv)
+   !> d(:,p) = <v k|r|c k> (bohr) of pair p from dipole_file: for each k,
+   !> n, m (nbnd_file bands) three lines "(re,im)" = <n|r|m>_x,y,z
+   subroutine pair_dipoles(d)
+      complex(dp), intent(out) :: d(:,:)
+      complex(dp), allocatable :: dk(:,:,:)
+      complex(dp) :: z
+      integer :: ud, k, nb, mb, j, jv, jc, ios
+      allocate(dk(3, nbnd_file, nbnd_file))
+      ud = open_old(dipole_file)
+      do k = 1, nk
+         do nb = 1, nbnd_file
+            do mb = 1, nbnd_file
+               do j = 1, 3
+                  read(ud, *, iostat=ios) z
+                  if (ios /= 0) call bee_error('pair_dipoles', trim(dipole_file)// &
+                     ' is shorter than nk x nbnd_file^2 x 3 lines')
+                  dk(j, mb, nb) = z
                end do
             end do
          end do
-         close(ud)
-      end subroutine pair_dipoles
-   end subroutine gspace_kernels
+         do jv = 1, n_val
+            do jc = 1, n_cond
+               d(:, pair_index(k, jv, jc)) = dk(:, ic+jc-1, iv-n_val+jv)
+            end do
+         end do
+      end do
+      close(ud)
+   end subroutine pair_dipoles
+
+   !> F <- F - (alpha_lr/V) (e.d_p)* (e.d_q), e = lr_direction: the G = 0 term of
+   !> the LR kernel for q -> 0 along e (columns of this rank).
+   subroutine add_head(g, n, f)
+      type(qe_grid), intent(in)    :: g
+      integer,       intent(in)    :: n
+      complex(dp),   intent(inout) :: f(:,:)
+      complex(dp), allocatable :: d(:,:), h(:)
+      real(dp) :: e(3)
+      integer  :: c0, c1, q
+      e = lr_direction/sqrt(sum(lr_direction**2))
+      allocate(d(3, n), h(n))
+      if (ionode) call pair_dipoles(d)
+      call para_bcast(d)
+      h = matmul(e, d)
+      call block_range(n, rank, c0, c1)
+      do q = c0, c1
+         f(:, q-c0+1) = f(:, q-c0+1) - (alpha_lr/g%volume)*conjg(h)*h(q)
+      end do
+      if (ionode) write(stdout,'(a,3f8.4)') ' LR: q -> 0 term for light polarised along', e
+   end subroutine add_head
+
+   !> LR (periodic or slab), LRC and contact as factors y^H M y on the G vectors
+   !> |G|^2 < g_cutoff (LRC: G = 0 only), or as matrices built from them.
+   subroutine planewave_kernels(g, w, n, do_lr, do_lrc, do_contact, f)
+      type(qe_grid),  intent(in)  :: g
+      type(psi_grid), intent(in)  :: w
+      integer,        intent(in)  :: n
+      logical,        intent(in)  :: do_lr, do_lrc, do_contact
+      complex(dp),    intent(out) :: f(:,:)
+      integer,     allocatable :: mill(:,:)
+      complex(dp), allocatable :: y(:,:), m(:,:), d(:,:), y0(:)
+      real(dp) :: b(3,3), e(3), s(2)
+      integer  :: ng, ig, c0, c1, p, i
+      logical  :: head
+      call g_list(g, merge(g_cutoff, 0.0_dp, do_lr .or. do_contact), mill)
+      ng = size(mill, 2)
+      call block_range(n, rank, c0, c1)
+      allocate(y(ng, c0:max(c0, c1)), m(ng, ng))
+      call pair_densities(g, w, n, mill, nblk, y)
+      if (ionode) write(stdout,'(a,i0,a)') ' plane waves in the factored kernels: ', ng, &
+         ' (|G|^2 < g_cutoff)'
+      call lap_time('pair densities on the G vectors')
+      if (do_contact) then
+         ! part of sum_p int |B_p|^2 kept by the G vectors
+         s = 0.0_dp
+         do i = c0, c1, nblk
+            s(1) = s(1) + sum(abs(y(:, i:min(i+nblk-1, c1)))**2)/g%volume
+         end do
+         s(2) = pair_norms(g, w, n)
+         call para_sum(s(1:1))
+         if (ionode) write(stdout,'(a,f8.4)') ' contact: fraction of sum_p int |B_p|^2'// &
+            ' inside g_cutoff =', s(1)/s(2)
+         m = zero
+         do ig = 1, ng
+            m(ig, ig) = 1.0_dp/g%volume
+         end do
+         call put('contact', m, y)
+      end if
+      if (.not. (do_lr .or. do_lrc)) return
+      ! G = 0: conj(i e . <c|r|v>) of the q -> 0 term
+      head = do_lrc .or. (coulomb_sum == 'periodic' .and. any(lr_direction /= 0.0_dp))
+      if (do_lrc .and. all(lr_direction == 0.0_dp)) call bee_error('planewave_kernels', &
+         'kernel LRC needs lr_direction')
+      y(1, :) = zero
+      if (head) then
+         e = lr_direction/sqrt(sum(lr_direction**2))
+         allocate(d(3, n), y0(n))
+         if (ionode) call pair_dipoles(d)
+         call para_bcast(d)
+         y0 = -zi*matmul(e, d)
+         do p = c0, c1
+            y(1, p) = y0(p)
+         end do
+         if (ionode) write(stdout,'(a,3f8.4)') ' q -> 0 term for light polarised along', e
+      end if
+      if (do_lrc) call put('LRC', reshape([cmplx(-alpha_lr/g%volume, 0.0_dp, dp)], &
+                                          [1,1]), y(1:1,:))
+      if (.not. do_lr) return
+      b = 2.0_dp*pi*reciprocal_vectors(g)
+      m = zero
+      if (head) m(1,1) = -alpha_lr/g%volume
+      do ig = 2, ng
+         m(ig, ig) = -(alpha_lr/(4.0_dp*pi))*coulomb_g(g, b, mill(:,ig), &
+                                                       coulomb_sum == 'slab')/g%volume
+      end do
+      call put('LR', m, y)
+   contains
+      subroutine put(name, m, y)
+         character(len=*), intent(in) :: name
+         complex(dp), intent(in) :: m(:,:), y(:,:)
+         complex(dp), allocatable :: mc(:,:), yc(:,:)
+         character(len=len_path) :: fname
+         if (use_factors(.false.)) then
+            fname = trim(kernel_prefix)//name//'.dat'
+            call write_factors(fname, n, m, y)
+            call lap_time('written '//trim(fname)//' (factored)')
+         else
+            mc = m; yc = y
+            f = zero
+            call factors_to_matrix(n, n, mc, yc, f)
+            call write_kernel(name, n, f)
+         end if
+      end subroutine put
+   end subroutine planewave_kernels
+
+   !> sum_p int |B(r,p)|^2 on the grid = sum_k int n_v(r,k) n_c(r,k).
+   real(dp) function pair_norms(g, w, n) result(x)
+      type(qe_grid),  intent(in) :: g
+      type(psi_grid), intent(in) :: w
+      integer,        intent(in) :: n
+      complex(dp), allocatable :: b(:,:)
+      integer :: p, p1
+      allocate(b(max(1, w%r1-w%r0+1), nblk))
+      x = 0.0_dp
+      do p = 1, n, nblk
+         p1 = min(p + nblk - 1, n)
+         call pair_block(w, .false., p, p1, b)
+         if (w%r1 >= w%r0) x = x + g%dv*sum(abs(b(:, 1:p1-p+1))**2)
+      end do
+      call para_sum(x)
+   end function pair_norms
+
+   !> Overlaps S_nm(k) = <u_nk|u_m,k+b> = dV sum_r psi*_nk(r) exp(-ib.r) psi_m,k+b(r)
+   !> of the bands iv-n_val+1..ic+n_cond-1 between every k-point and its
+   !> neighbour b = b_i/N_i of the k mesh (N_i > 1; crystal coordinates of
+   !> kpoints_file), used by tddft for the motion of the electrons within the
+   !> bands. psi_file must hold Bloch states (psi_phase = 'bloch').
+   !> File: 'BEEOVL01', int32 nk, first band, nb, ndir, a1, a2, a3 (bohr),
+   !> then per direction int32 i, N_i, k+b(nk) and complex128 S(nb,nb,nk).
+   subroutine write_overlaps(g)
+      type(qe_grid), intent(in) :: g
+      type(psi_grid) :: w
+      real(dp),    allocatable :: xk(:,:)
+      complex(dp), allocatable :: s(:,:,:), t(:,:)
+      integer,     allocatable :: kpb(:)
+      complex(dp) :: ph
+      real(dp) :: r(3), x(3), sg, smin
+      integer  :: mesh(3), lo, hi, nb, u, uo, k, p, i, j, r1, is, ib, m, ndir, ios
+      character(len=256) :: line
+      lo = min(iv - n_val + 1, ic); hi = max(iv, ic + n_cond - 1)
+      nb = hi - lo + 1
+      allocate(xk(3, nk), kpb(nk), s(nb, nb, nk))
+      if (ionode) then
+         u = open_old(kpoints_file)
+         k = 0
+         do
+            read(u, '(a)', iostat=ios) line
+            if (ios /= 0) exit
+            if (len_trim(line) == 0 .or. index(line, '#') > 0) cycle
+            k = k + 1
+            if (k > nk) exit
+            read(line, *, iostat=ios) i, r, xk(:,k)
+            if (ios /= 0) call bee_error('write_overlaps', 'bad line in '//trim(kpoints_file))
+         end do
+         close(u)
+         if (k /= nk) call bee_error('write_overlaps', trim(kpoints_file)// &
+            ' does not hold nk k-points (it is written by calculation = ''import'')')
+      end if
+      call para_bcast(xk)
+      ! mesh: number of different coordinates along each direction
+      do i = 1, 3
+         mesh(i) = 0
+         do k = 1, nk
+            if (.not. any(abs(xk(i,1:k-1) - xk(i,k) - anint(xk(i,1:k-1) - xk(i,k))) &
+                          < 1.0e-5_dp)) mesh(i) = mesh(i) + 1
+         end do
+      end do
+      if (product(mesh) /= nk) call bee_error('write_overlaps', 'the k-points of '// &
+         trim(kpoints_file)//' are not a full uniform mesh')
+      ndir = count(mesh > 1)
+      w%nv = 0; w%nc = nb
+      call read_psi_grid(psi_file, g, nk, nbnd_file, [(lo + i - 1, i = 1, nb)], w)
+      if (ionode) then
+         open(newunit=uo, file=overlap_output_file, access='stream', form='unformatted', &
+              status='replace', action='write', iostat=ios)
+         if (ios /= 0) call bee_error('write_overlaps', 'cannot create '// &
+                                      trim(overlap_output_file))
+         write(uo) 'BEEOVL01', int([nk, lo, nb, ndir], i4), g%avec
+      end if
+      allocate(t(w%r0:max(w%r0,w%r1), nb))
+      smin = 2.0_dp
+      do i = 1, 3
+         if (mesh(i) == 1) cycle
+         do k = 1, nk
+            x = xk(:,k)
+            x(i) = x(i) + 1.0_dp/mesh(i)
+            kpb(k) = 0
+            do p = 1, nk
+               if (all(abs(xk(:,p) - x - anint(xk(:,p) - x)) < 1.0e-5_dp)) kpb(k) = p
+            end do
+            if (kpb(k) == 0) call bee_error('write_overlaps', 'k-point mesh is not uniform')
+            s(:,:,k) = zero
+            do is = 1, w%npol
+               do r1 = w%r0, w%r1
+                  sg = 2.0_dp*pi*g%frac(i,r1)/mesh(i)
+                  ph = g%dv*cmplx(cos(sg), -sin(sg), dp)
+                  do ib = 1, nb
+                     t(r1,ib) = ph*w%psi(r1,is,ib,kpb(k))
+                  end do
+               end do
+               if (w%r1 >= w%r0) s(:,:,k) = s(:,:,k) &
+                  + matmul(conjg(transpose(w%psi(:,is,:,k))), t)
+            end do
+         end do
+         call para_sum(s)
+         do k = 1, nk
+            do m = 1, nb
+               do j = 1, nb
+                  if (j == m) smin = min(smin, sum(abs(s(:,m,k))**2))
+               end do
+            end do
+         end do
+         if (ionode) write(uo) int([i, mesh(i)], i4), int(kpb, i4), s
+      end do
+      if (ionode) then
+         close(uo)
+         write(stdout,'(a,3(i0,1x),a,i0,a,i0,a)') ' overlaps: k mesh ', mesh, ', bands ', &
+            lo, '..', hi, ''
+         write(stdout,'(a,f7.4,a)') ' smallest norm of a state in the bands of its'// &
+            ' neighbour =', smin, ' (1 = window closed, dense mesh)'
+      end if
+      call lap_time('written '//trim(overlap_output_file))
+   end subroutine write_overlaps
 
 end module bee_kernels

@@ -10,6 +10,7 @@
 !>   energy_v_file    eps_iv(k) (Hartree), if iv > 0 and the name is set
 !>   psi_file         bands 1..nbnd_file on the n1 x n2 x n3 grid (write_psi)
 !>   dipole_file      interband dipole matrix (write_dipole)
+!>   velocity_output_file  velocity matrix of all bands (write_velocity)
 !>   density_file     n, |grad n|, lap n from bands 1..n_occ (write_density)
 !> It replaces the separate 'psi', 'dipole' and 'density' runs (which stay
 !> available for pw2casino files). The QE run can use symmetry: the
@@ -32,6 +33,7 @@ module bee_import
    use bee_qe_save
    use bee_symmetry
    use bee_density,  only: run_density
+   use bee_pseudo,   only: pseudo_set, pseudo_setup, pseudo_velocity
    implicit none
    private
    public :: run_import, run_kmesh
@@ -51,6 +53,8 @@ contains
       type(qe_save)  :: s
       type(qe_grid)  :: g
       type(grid_dft) :: t
+      type(pseudo_set) :: ps
+      complex(dp), allocatable :: vnl(:,:,:)
       type(sym_op), allocatable :: ops(:)
       type(kmap),   allocatable :: map(:)
       type(wfc_store), allocatable :: store(:)
@@ -59,7 +63,7 @@ contains
       real(dp),    allocatable :: kg(:,:), gv(:,:)
       real(dp) :: tpiba, nmin, nmax, pmax, gap, sync
       integer  :: mesh(3), shift(3), ik, im, ig, nb, ngu, npol, u, ub, uk, ue, uv, &
-                  up, ud, nbw, nkf, nunf, last
+                  up, ud, uvel, nbw, nkf, nunf, last
       real(dp) :: wf
       logical  :: keep
       character(len=64)  :: c1
@@ -172,10 +176,14 @@ contains
             call grid_dft_setup(g, psi_phase, t)
             up = psi_open(psi_file, psi_format, nkf, nb, g)
          end if
+         ud = 0; uvel = 0
          if (write_dipole) ud = open_new(dipole_file)
+         if (write_velocity) uvel = open_new(velocity_output_file)
+         if ((write_dipole .or. write_velocity) .and. dipole_nonlocal .and. &
+             dipole_kind /= 'legacy') call pseudo_setup(s, ps)
          nmin = huge(1.0_dp); nmax = 0.0_dp; pmax = 0.0_dp
          nbw = nb
-         if (write_dipole .or. write_psi) then
+         if (write_dipole .or. write_velocity .or. write_psi) then
             last = 0
             keep = .false.
             allocate(store(s%nks))
@@ -207,15 +215,21 @@ contains
                call unfold_wfc(s, ops(map(im)%isym), map(im), s%xk(:,ik), mill, c)
                if (write_psi) call write_states(up, psi_format, g, t, map(im)%xk, &
                   mill, c, psi_normalize, nmin, nmax)
-               if (write_dipole) then
+               if (write_dipole .or. write_velocity) then
                   if (allocated(kg)) deallocate(kg, gv)
                   allocate(kg(3,ngu), gv(3,ngu))
                   do ig = 1, ngu
                      gv(:,ig) = matmul(s%bvec, real(mill(:,ig), dp))
                      kg(:,ig) = gv(:,ig) + map(im)%xk
                   end do
-                  call dipole_block(ud, dipole_kind, dipole_tol, kg, gv, &
-                                    c, s%et(1:nb,ik,psi_spin), pmax)
+                  if (ps%active) then
+                     call pseudo_velocity(ps, kg, c, vnl)
+                     call dipole_block(ud, dipole_kind, dipole_tol, kg, gv, &
+                                       c, s%et(1:nb,ik,psi_spin), pmax, vnl, uv=uvel)
+                  else
+                     call dipole_block(ud, dipole_kind, dipole_tol, kg, gv, &
+                                       c, s%et(1:nb,ik,psi_spin), pmax, uv=uvel)
+                  end if
                end if
             end do
          end if
@@ -230,6 +244,10 @@ contains
             close(ud)
             write(stdout,'(a,es12.4)') ' written '//trim(dipole_file)//' ('// &
                trim(dipole_kind)//'), largest |D| =', pmax
+         end if
+         if (write_velocity) then
+            close(uvel)
+            write(stdout,'(a)') ' written '//trim(velocity_output_file)//' (velocity matrix)'
          end if
          write(stdout,'(a)') ' written '//trim(weight_file)//', '// &
             trim(kpoints_file)//', band_energies.dat'

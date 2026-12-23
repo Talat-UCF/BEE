@@ -9,16 +9,19 @@
 !>  - 1/|r - r'| is applied with fast Fourier transforms on a grid of twice
 !>    the size in each direction (zero padding), which gives the same double
 !>    sum over grid points as the direct evaluation, for the home cell,
-!>    the minimum image and the sum over images.
+!>    the minimum image and the sum over images. The Coulomb interaction of
+!>    the crystal (periodic, or cut off for a layer) uses the same transform
+!>    with K(d) = (1/V) sum_G v(G) exp(iG.d).
 module bee_pairs
    use bee_kinds
    use bee_parallel
    use bee_io,  only: open_old
-   use bee_qe,  only: qe_grid, grid_index
+   use bee_qe,  only: qe_grid, grid_index, reciprocal_vectors
    use bee_fft, only: next_pow2, fft_many
    implicit none
    private
    public :: psi_grid, read_psi_grid, pair_block, coulomb_fft, coulomb_setup, &
+             coulomb_periodic, coulomb_g, g_list, &
              coulomb_apply, coulomb_potential, assemble_kernel, pair_densities
 
    integer, parameter, public :: k_local = 1, k_coulomb = 2, k_matrix = 3
@@ -227,6 +230,137 @@ contains
       call fft3(z, c%m, c%m, -1)
       c%kg = real(z)/(real(m1, dp)*m2*m3)      ! with the 1/N of the inverse transform
    end subroutine coulomb_setup
+
+   !> v(G) of 1/|r - r'| (bohr^2): 4 pi/G^2 in a crystal; for a layer (slab)
+   !> with the interaction cut off at |z - z'| = |a3|/2,
+   !>   4 pi/G^2 [1 - exp(-G_xy |a3|/2) cos(G_z |a3|/2)],
+   !> so that the periodic images along a3 do not interact. 0 for G = 0.
+   real(dp) function coulomb_g(g, b, mill, slab) result(vg)
+      type(qe_grid), intent(in) :: g
+      real(dp),      intent(in) :: b(3,3)          !< reciprocal vectors (columns)
+      integer,       intent(in) :: mill(3)
+      logical,       intent(in) :: slab
+      real(dp) :: gv(3), g2, gz, gxy, l
+      vg = 0.0_dp
+      if (all(mill == 0)) return
+      gv = matmul(b, real(mill, dp))
+      g2 = sum(gv**2)
+      vg = 4.0_dp*pi/g2
+      if (.not. slab) return
+      l  = sqrt(sum(g%avec(:,3)**2))
+      gz = sum(gv*g%avec(:,3))/l
+      gxy = sqrt(max(0.0_dp, g2 - gz**2))
+      vg = vg*(1.0_dp - exp(-0.5_dp*gxy*l)*cos(0.5_dp*gz*l))
+   end function coulomb_g
+
+   !> Kernel of coulomb_apply for the crystal: K(d) = (1/V) sum_G v(G) exp(iG.d)
+   !> over the G vectors of the grid (G /= 0, without the Nyquist planes).
+   subroutine coulomb_periodic(g, slab, c)
+      type(qe_grid),     intent(in)  :: g
+      logical,           intent(in)  :: slab
+      type(coulomb_fft), intent(out) :: c
+      complex(dp), allocatable :: v(:,:,:), t(:,:,:), z(:,:,:)
+      real(dp) :: b(3,3)
+      integer  :: n(3), m1, m2, m3, j1, j2, j3, d1, d2, d3, l
+      n = [g%n1, g%n2, g%n3]
+      b = 2.0_dp*pi*reciprocal_vectors(g)
+      if (slab) then
+         if (abs(sum(g%avec(:,1)*g%avec(:,3))) + abs(sum(g%avec(:,2)*g%avec(:,3))) &
+             > 1.0e-6_dp*sum(g%avec(:,3)**2)) call bee_error('coulomb_periodic', &
+            'coulomb_sum = ''slab'' needs a3 perpendicular to the layer (a1, a2)')
+      end if
+      allocate(v(0:n(1)-1, 0:n(2)-1, 0:n(3)-1))
+      do j3 = 0, n(3) - 1
+         do j2 = 0, n(2) - 1
+            do j1 = 0, n(1) - 1
+               v(j1,j2,j3) = 0.0_dp
+               if (2*j1 == n(1) .or. 2*j2 == n(2) .or. 2*j3 == n(3)) cycle
+               v(j1,j2,j3) = coulomb_g(g, b, [miller(j1, n(1)), miller(j2, n(2)), &
+                                             miller(j3, n(3))], slab)/g%volume
+            end do
+         end do
+      end do
+      ! G -> d, one direction after the other
+      allocate(t, mold=v)
+      t = zero
+      do l = 0, n(1) - 1
+         do j1 = 0, n(1) - 1
+            t(j1,:,:) = t(j1,:,:) + phase(j1*l, n(1))*v(l,:,:)
+         end do
+      end do
+      v = zero
+      do l = 0, n(2) - 1
+         do j2 = 0, n(2) - 1
+            v(:,j2,:) = v(:,j2,:) + phase(j2*l, n(2))*t(:,l,:)
+         end do
+      end do
+      t = zero
+      do l = 0, n(3) - 1
+         do j3 = 0, n(3) - 1
+            t(:,:,j3) = t(:,:,j3) + phase(j3*l, n(3))*v(:,:,l)
+         end do
+      end do
+      c%m = [next_pow2(2*n(1)), next_pow2(2*n(2)), next_pow2(2*n(3))]
+      where (n == 1) c%m = 1
+      m1 = c%m(1); m2 = c%m(2); m3 = c%m(3)
+      allocate(z(m3, m2, m1), c%kg(m3, m2, m1))
+      z = zero
+      do j1 = 0, m1 - 1
+         d1 = j1; if (2*j1 > m1) d1 = j1 - m1
+         if (abs(d1) >= n(1)) cycle
+         do j2 = 0, m2 - 1
+            d2 = j2; if (2*j2 > m2) d2 = j2 - m2
+            if (abs(d2) >= n(2)) cycle
+            do j3 = 0, m3 - 1
+               d3 = j3; if (2*j3 > m3) d3 = j3 - m3
+               if (abs(d3) >= n(3)) cycle
+               z(j3+1, j2+1, j1+1) = real(t(modulo(d1, n(1)), modulo(d2, n(2)), &
+                                            modulo(d3, n(3))))
+            end do
+         end do
+      end do
+      call fft3(z, c%m, c%m, -1)
+      c%kg = real(z)/(real(m1, dp)*m2*m3)
+   contains
+      pure integer function miller(j, m)
+         integer, intent(in) :: j, m
+         miller = j
+         if (2*j > m) miller = j - m
+      end function miller
+      pure complex(dp) function phase(j, m)
+         integer, intent(in) :: j, m
+         real(dp) :: x
+         x = 2.0_dp*pi*mod(j, m)/real(m, dp)
+         phase = cmplx(cos(x), sin(x), dp)
+      end function phase
+   end subroutine coulomb_periodic
+
+   !> Miller indices of the G vectors with |G|^2 < ecut (Ry) that the grid
+   !> can represent; G = 0 is the first one.
+   subroutine g_list(g, ecut, mill)
+      type(qe_grid),        intent(in)  :: g
+      real(dp),             intent(in)  :: ecut
+      integer, allocatable, intent(out) :: mill(:,:)
+      real(dp) :: b(3,3)
+      integer  :: h(3), i, j, k, n, pass
+      b = 2.0_dp*pi*reciprocal_vectors(g)
+      h = ([g%n1, g%n2, g%n3] - 1)/2
+      do pass = 1, 2
+         n = 1
+         do i = -h(1), h(1)
+            do j = -h(2), h(2)
+               do k = -h(3), h(3)
+                  if (i == 0 .and. j == 0 .and. k == 0) cycle
+                  if (sum(matmul(b, real([i,j,k], dp))**2) >= ecut) cycle
+                  n = n + 1
+                  if (pass == 2) mill(:,n) = [i, j, k]
+               end do
+            end do
+         end do
+         if (pass == 1) allocate(mill(3,n))
+      end do
+      mill(:,1) = 0
+   end subroutine g_list
 
    !> v(r) <- sum_r' K(r - r') v(r') on the full grid (one function).
    subroutine coulomb_apply(g, c, v, z)
