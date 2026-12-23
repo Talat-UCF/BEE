@@ -102,8 +102,8 @@ SRCS := bee_kinds.f90 bee_parallel.F90 bee_variables.f90 bee_io.f90  \
         bee_symmetry.f90 bee_pseudo.f90 bee_xc.f90 bee_density.f90    \
         bee_import.f90                                                \
         bee_fft.f90 bee_pairs.f90 bee_matrix.f90 bee_solver.F90       \
-        bee_kernels.f90 bee_casida.f90 bee_dmft.f90 bee_fxc.f90       \
-        bee_interaction.f90 bee_intraband.f90 bee_tddft.f90 bee.f90
+        bee_intraband.f90 bee_kernels.f90 bee_casida.f90 bee_dmft.f90 \
+        bee_fxc.f90 bee_interaction.f90 bee_tddft.f90 bee.f90
 OBJS := $(addprefix $(OBJDIR)/,$(addsuffix .o,$(basename $(SRCS))))
 
 CHECKS := check-trion
@@ -145,7 +145,7 @@ $(OBJDIR)/bee_import.o:    $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_qe.o \
 $(OBJDIR)/bee_pseudo.o:    $(OBJDIR)/bee_qe_save.o
 $(OBJDIR)/bee_kernels.o:   $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_qe.o $(OBJDIR)/bee_xc.o \
                            $(OBJDIR)/bee_density.o $(OBJDIR)/bee_pairs.o \
-                           $(OBJDIR)/bee_matrix.o
+                           $(OBJDIR)/bee_matrix.o $(OBJDIR)/bee_intraband.o
 $(OBJDIR)/bee_pairs.o:     $(OBJDIR)/bee_qe.o $(OBJDIR)/bee_fft.o
 $(OBJDIR)/bee_matrix.o:    $(OBJDIR)/bee_io.o
 $(OBJDIR)/bee_solver.o:    $(OBJDIR)/bee_matrix.o

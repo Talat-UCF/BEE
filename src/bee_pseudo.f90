@@ -9,6 +9,7 @@
 !>   grad(T R) = T grad R - K R U,  U(q) = int r beta(r) r^(l+3) g_(l+1)(qr) dr,
 !> which has no singularity at K = 0; the phases exp(iK.t_a) drop out of dV/dk.
 !> T and U are tabulated (step dq) and interpolated (4 points).
+!> Fully relativistic files are averaged over j = l +- 1/2 (see average_j).
 module bee_pseudo
    use bee_kinds
    use bee_parallel,  only: bee_error
@@ -92,8 +93,10 @@ contains
       character(len=32)  :: kind
       real(dp), allocatable :: rab(:), v(:)
       integer :: p, q, n, i, j, k, nd, kk, ios, np
-      logical :: v2
+      logical :: v2, so
+      real(dp), allocatable :: jj(:)
 
+      so = .false.
       call read_whole_file(fname, x)
       p = 1
       if (.not. find_tag(x, 'PP_HEADER', p)) then
@@ -106,9 +109,8 @@ contains
          kind = attr_text(o, 'pseudo_type')
          if (adjustl(kind) /= 'NC' .and. adjustl(kind) /= 'SL') then
             why = trim(fname)//' is not norm-conserving'
-         else if (yes(attr_text(o, 'has_so'))) then
-            why = trim(fname)//' has spin-orbit projectors'
          end if
+         so = yes(attr_text(o, 'has_so'))
          if (len(why) > 0) return
          read(o(index(o, 'mesh_size=')+11:), *) num
          read(num(:scan(num, '"')-1), *) n
@@ -119,7 +121,7 @@ contains
             why = trim(fname)//' is not norm-conserving'
             return
          else if (find_tag(x, 'PP_ADDINFO', 1)) then
-            why = trim(fname)//' has spin-orbit projectors'
+            why = trim(fname)//' has spin-orbit projectors in UPF version 1'
             return
          end if
          ! 'n   Number of points in mesh', 'nwfc nbeta   Number of Wavefunctions'
@@ -179,6 +181,21 @@ contains
          end if
          sp%d = 0.5_dp*sp%d                            ! Ry -> Hartree
       end if
+      if (so .and. len(why) == 0) then
+         allocate(jj(sp%nbeta))
+         do i = 1, sp%nbeta
+            write(num, '(i0)') i
+            p = 1
+            call get_tag(x, 'PP_RELBETA.'//trim(num), p, c, o)
+            c = attr_text(o, 'jjj')
+            read(c, *) jj(i)
+         end do
+         call average_j(sp, jj, why)
+         if (len(why) > 0) then
+            why = trim(fname)//why
+            return
+         end if
+      end if
       ! Simpson weights up to the largest cut-off radius (odd number of points)
       sp%rw = 0.0_dp
       if (mod(np, 2) == 0) np = merge(np + 1, np - 1, np < n)
@@ -186,6 +203,61 @@ contains
          sp%rw(i-1:i+1) = sp%rw(i-1:i+1) + rab(i-1:i+1)*[1.0_dp, 4.0_dp, 1.0_dp]/3.0_dp
       end do
    end subroutine read_upf
+
+   !> Projectors of a fully relativistic file for a run without spin-orbit:
+   !> each pair j = l +- 1/2 becomes one projector, as in pw.x (average_pp):
+   !>   D = [(l+1) D+ + l D-]/(2l+1),
+   !>   b = [(l+1) sqrt(|D+/D|) b+ + l sqrt(|D-/D|) b-]/(2l+1).
+   subroutine average_j(sp, jj, why)
+      type(species),                 intent(inout) :: sp
+      real(dp),                      intent(in)    :: jj(:)
+      character(len=:), allocatable, intent(inout) :: why
+      real(dp), allocatable :: b(:,:), d(:,:)
+      integer,  allocatable :: lb(:)
+      real(dp) :: v
+      integer  :: i, n, l, up, dn
+      allocate(b, mold=sp%rbeta)
+      allocate(d, mold=sp%d)
+      allocate(lb(sp%nbeta))
+      d = 0.0_dp
+      n = 0
+      i = 1
+      do while (i <= sp%nbeta)
+         l = sp%l(i)
+         n = n + 1
+         lb(n) = l
+         if (l == 0) then
+            b(:,n) = sp%rbeta(:,i)
+            d(n,n) = sp%d(i,i)
+            i = i + 1
+            cycle
+         end if
+         up = 0; dn = 0
+         if (i < sp%nbeta) then
+            if (sp%l(i+1) == l .and. abs(jj(i) + jj(i+1) - 2*l) < 1.0e-6_dp) then
+               up = merge(i, i+1, jj(i) > jj(i+1))
+               dn = 2*i + 1 - up
+            end if
+         end if
+         if (up == 0) then
+            why = ' has unpaired spin-orbit projectors'
+            return
+         end if
+         v = ((l+1)*sp%d(up,up) + l*sp%d(dn,dn))/(2*l+1)
+         if (v == 0.0_dp) then
+            b(:,n) = 0.0_dp
+         else
+            b(:,n) = ((l+1)*sqrt(abs(sp%d(up,up)/v))*sp%rbeta(:,up) &
+                      + l*sqrt(abs(sp%d(dn,dn)/v))*sp%rbeta(:,dn))/(2*l+1)
+         end if
+         d(n,n) = v
+         i = i + 2
+      end do
+      sp%nbeta = n
+      sp%l     = lb(1:n)
+      sp%rbeta = b(:,1:n)
+      sp%d     = d(1:n,1:n)
+   end subroutine average_j
 
    logical function yes(a)
       character(len=*), intent(in) :: a

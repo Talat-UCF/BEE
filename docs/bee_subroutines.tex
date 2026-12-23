@@ -461,7 +461,10 @@ $B=\psi_{l\bk}\psi^*_{m\bk}$ of the bands \code{iv-n\_val+1} to
 \paragraph{\code{write\_overlaps} (\code{overlap}).} $S_{nm}(\bk)=\langle
 u_{n\bk}|u_{m,\bk+\mathbf b}\rangle=\Delta V\sum_\br\psi^*_{n\bk}
 e^{-i\mathbf b\cdot\br}\psi_{m,\bk+\mathbf b}$ for $\mathbf b=\mathbf b_i/N_i$
-along the directions with $N_i>1$ k-points.
+along the directions with $N_i>1$ k-points. The output lists the smallest
+singular value of $S$ for the windows $m$..\code{iv} and \code{iv+1}..$m$. It
+is close to 1 if the window holds the same states at neighbouring k-points and
+close to 0 if the window cuts bands that cross.
 
 \paragraph{Periodic images.} \code{image\_shells}$=(N_1,N_2,N_3)$ sums
 $\mathbf R=\sum n_i\mathbf a_i$, $|n_i|\le N_i$; \code{minimum\_image}
@@ -561,8 +564,13 @@ are tabulated and interpolated. \code{import} uses $\mathbf v$ in
 place of $\mathbf p$ in \code{dipole\_file} (\code{dipole\_nonlocal}) and
 writes all $\mathbf v_{nm}$ (bohr$^{-1}$) to \code{velocity\_matrix.dat}; the
 diagonal is the slope of the bands, $\nabla_\bk\epsilon_{n\bk}$. Without the
-UPF files, or for ultrasoft, PAW and spin-orbit projectors, $\mathbf v=\mathbf
-p$ with a warning.
+UPF files, or for ultrasoft and PAW projectors, $\mathbf v=\mathbf p$ with a
+warning. Fully relativistic files (version 2) of a run without spin-orbit are
+averaged over $j=l\pm\frac12$ as in \code{pw.x},
+\begin{equation}
+D=\frac{(l+1)D^++lD^-}{2l+1},\qquad
+\beta=\frac{(l+1)\sqrt{D^+/D}\,\beta^++l\sqrt{D^-/D}\,\beta^-}{2l+1}.
+\end{equation}
 
 \subsection{Exchange-correlation kernels: module \code{bee\_xc}}
 All kernels are set to $0$ where $n\le n_{\min}$.
@@ -935,11 +943,15 @@ where the derivatives along the k mesh are finite differences of fourth
 order (second order below 5 points) of $U_\bk\rho_{\bk+\mathbf b}U_\bk^\dagger$, with $U_\bk$ the
 unitary part of $S(\bk)$ within groups of bands. Neighbouring bands whose
 gap falls below \code{group\_tol} at some $\bk$ form a group (never across
-the gap between occupied and empty bands); the dipole elements within a
+the gap between occupied and empty bands). Bands can also cross between two
+mesh points: groups are joined further while a singular value of a block of $S$
+is below 0.5. The dipole elements within a
 group, which diverge at degeneracies, are part of $U$ and are not used. The
 result does not depend on the phases of the wavefunctions. The mesh must
 resolve the phase of the coherences, $|\mathbf v_c-\mathbf v_v|\,T_2\,\Delta k
-\lesssim1$; the output prints the smallest singular value of $S$.
+\lesssim1$; the output prints the smallest singular
+value of $S$ and the number of links below 0.5, which remain if the window
+\code{band\_min}..\code{band\_max} cuts crossing bands.
 
 \paragraph{Relaxation.} $\Gamma\circ(\rho-\rho(0))$ with $1/T_2$
 (\code{t2}) for pairs of an occupied and an empty band, $1/$\code{t2\_intra}

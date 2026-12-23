@@ -113,7 +113,11 @@ Dynamics:
      bands excitations and de-excitations are coupled.
    * `overlap_file = 'overlaps.dat'` with `velocity_file =
      'velocity_matrix.dat'` (written by `import`): the electrons also move
-     within the bands (strong fields, high harmonics). Needs a dense k-mesh.
+     within the bands (strong fields, high harmonics). Needs a dense k-mesh
+     and a window `band_min`..`band_max` that does not cut crossing bands:
+     the `overlap` run lists the smallest singular value of every window
+     (above 0.5: usable). Write the overlaps for more bands than you need
+     (`n_val`, `n_cond`) and choose the window from this list.
    * `t2`, `t2_intra`, `t2_file`: dephasing times; `t1`: decay of the
      occupations.
    * `fxc_mode = 'adiabatic'` or `'memory'`: f_xc of step 8 times the
@@ -147,7 +151,7 @@ in `src/bee_tddft.f90`).
 | `band_energy_file` (tddft) | all band energies (eV), one line per k-point (default `band_energies.dat`) or `pw.x` output blocks | written by BEE (`psi`, `dipole`) or QE output |
 | `dipole_file` (tddft) | dipole matrix D_lm(k) for all band pairs and k-points, atomic units (default `dipole_matrix.dat`) | **computed** by BEE (`import`, or `dipole` from `pwfn_file`) |
 | `velocity_file` (tddft) | velocity matrix v_lm(k) of all bands (1/bohr), or lines `ik band vx vy vz` | written by BEE (`import`, `velocity_matrix.dat`) |
-| UPF files in `qe_save_dir` | non-local projectors for dipoles and velocities (norm-conserving, without spin-orbit) | copied there by `pw.x` |
+| UPF files in `qe_save_dir` | non-local projectors for dipoles and velocities (norm-conserving; fully relativistic UPF version 2 files are averaged over j as in `pw.x`) | copied there by `pw.x` |
 | `dos_file` (dmft, fxc) | orbital- and spin-projected DOS | QE `projwfc.x` |
 | `sigma_file` (fxc) | real-frequency self-energy | DMFT + analytic continuation |
 

@@ -109,7 +109,7 @@ contains
       call band_groups(eps, nv, group)
       call read_dipoles()
       if (intra) then
-         call intraband_setup(nb, group)
+         call intraband_setup(nb, nv, group)
          do m = 1, nb                       ! contained in the overlaps
             do l = 1, nb
                if (group(l) == group(m)) dip(l,m,:,:) = zero

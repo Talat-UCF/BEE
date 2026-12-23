@@ -59,6 +59,7 @@ module bee_kernels
    use bee_xc, only: xc_kernel
    use bee_density, only: density_derivatives, density_nonlocal
    use bee_pairs
+   use bee_intraband, only: smallest_overlap
    use bee_matrix,  only: write_matrix, write_factors, factors_to_matrix
    implicit none
    private
@@ -94,10 +95,11 @@ contains
       real(dp),    allocatable :: nl_all(:,:), v(:), fr(:)
       integer,     allocatable :: shifts(:,:), home(:,:)
       real(dp) :: c_self, g_onsite, csl, x
-      integer  :: k, i, r0, r1, np, c0, c1, is, ir, jr
+      integer  :: k, i, r0, r1, np, c0, c1, is, ir, jr, ivb
       logical  :: need_pairs
 
       call parse_kernel_list(kernels, want)
+      ivb = iv                                  ! last valence band
       need_pairs = any(want(1:9)) .or. any(want(11:15))
       if (need_pairs .or. want(16)) call require_bands(want(9))
       if ((any(want(11:15)) .and. pair_type == 'trion') .or. (want(13) .and. &
@@ -276,7 +278,7 @@ contains
 
       ! ------------------------------------------ TDDFT interaction G
       if (want(10)) call g_tensor(g)
-      if (want(16)) call write_overlaps(g)
+      if (want(16)) call write_overlaps(g, ivb)
    end subroutine run_kernels
 
    !> Kernel matrices as text files ('auto': up to 3000 pairs) or binary.
@@ -810,14 +812,17 @@ contains
    !> bands. psi_file must hold Bloch states (psi_phase = 'bloch').
    !> File: 'BEEOVL01', int32 nk, first band, nb, ndir, a1, a2, a3 (bohr),
    !> then per direction int32 i, N_i, k+b(nk) and complex128 S(nb,nb,nk).
-   subroutine write_overlaps(g)
+   !> ivb = last valence band: the smallest singular values of S within the
+   !> bands m..ivb and ivb+1..m show which windows can be used.
+   subroutine write_overlaps(g, ivb)
       type(qe_grid), intent(in) :: g
+      integer,       intent(in) :: ivb
       type(psi_grid) :: w
       real(dp),    allocatable :: xk(:,:)
       complex(dp), allocatable :: s(:,:,:), t(:,:)
       integer,     allocatable :: kpb(:)
       complex(dp) :: ph
-      real(dp) :: r(3), x(3), sg, smin
+      real(dp) :: r(3), x(3), sg, smin, wv(ivb), wc(ivb+1:max(iv, ic+n_cond))
       integer  :: mesh(3), lo, hi, nb, u, uo, k, p, i, j, r1, is, ib, m, ndir, ios
       character(len=256) :: line
       lo = min(iv - n_val + 1, ic); hi = max(iv, ic + n_cond - 1)
@@ -862,6 +867,8 @@ contains
       end if
       allocate(t(w%r0:max(w%r0,w%r1), nb))
       smin = 2.0_dp
+      wv = 1.0_dp
+      wc = 1.0_dp
       do i = 1, 3
          if (mesh(i) == 1) cycle
          do k = 1, nk
@@ -888,9 +895,13 @@ contains
          call para_sum(s)
          do k = 1, nk
             do m = 1, nb
-               do j = 1, nb
-                  if (j == m) smin = min(smin, sum(abs(s(:,m,k))**2))
-               end do
+               smin = min(smin, sum(abs(s(:,m,k))**2))
+            end do
+            do m = lo, ivb
+               wv(m) = min(wv(m), smallest_overlap(s(m-lo+1:ivb-lo+1, m-lo+1:ivb-lo+1, k)))
+            end do
+            do m = ivb + 1, hi
+               wc(m) = min(wc(m), smallest_overlap(s(ivb-lo+2:m-lo+1, ivb-lo+2:m-lo+1, k)))
             end do
          end do
          if (ionode) write(uo) int([i, mesh(i)], i4), int(kpb, i4), s
@@ -901,6 +912,14 @@ contains
             lo, '..', hi, ''
          write(stdout,'(a,f7.4,a)') ' smallest norm of a state in the bands of its'// &
             ' neighbour =', smin, ' (1 = window closed, dense mesh)'
+         write(stdout,'(a)') ' windows for the motion within the bands: smallest singular'// &
+            ' value of the overlaps (above 0.5: usable, near 0: the window cuts crossing bands)'
+         do m = ivb, lo, -1
+            write(stdout,'(a,i0,a,i0,a,f7.4)') '   valence bands ', m, '..', ivb, ': ', wv(m)
+         end do
+         do m = ivb + 1, hi
+            write(stdout,'(a,i0,a,i0,a,f7.4)') '   conduction bands ', ivb + 1, '..', m, ': ', wc(m)
+         end do
       end if
       call lap_time('written '//trim(overlap_output_file))
    end subroutine write_overlaps
