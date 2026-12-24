@@ -19,6 +19,7 @@ One executable, `bee.x`. The `calculation` keyword selects the task:
 | `calculation` | Type     | What it does |
 |---------------|----------|--------------|
 | `import`      | QE data  | Reads the QE save directory (`outdir/prefix.save`) in one run and writes everything later steps need: wavefunctions psi_nk(r) on the grid (exact), dipole matrix, density, k-point weights, band energies. The QE run may use symmetry: BEE unfolds the irreducible k-points to the full uniform mesh (checked on the atoms and the QE weights). **Default route.** |
+| `import_exciting` | exciting data | Reads the directory of an exciting BSE run (any mesh shift `vkloff`) and writes the same files as `import`: band energies, k-points, weights, dipole and velocity matrices; with `exciting_file` (HDF5, task `fastBSE_groundstate_properties`) also the wavefunctions, the density and GW energies. |
 | `kmesh`       | QE data  | Writes the `K_POINTS crystal` card of the full k-point mesh, for a QE nscf run without symmetry (optional). |
 | `psi`         | QE data  | Older route: real-space wavefunctions from `pw.x -pw2casino` (`prefix.pwfn.data`), plus band energies and k-points. |
 | `dipole`      | QE data  | Older route: interband dipole matrix D_nm(k) (position, momentum or gradient form) from the same pw2casino file. |
@@ -208,6 +209,7 @@ comments. Example (`examples/trion/bee.in`):
 | `&control` | all                        | `calculation`, `verbosity` |
 | `&system`  | density, kernel, exciton, trion, biexciton, tddft, qed_tddft | `nk`, `ik_ref`, `energy_file`, `energy_v_file`, `energy_unit`, `weight_file` |
 | `&kernel`  | import, kmesh, psi, dipole, density, kernel, trion, biexciton | `qe_save_dir`, `k_mesh`, `k_shift`, `write_psi`, `write_dipole`, `write_velocity`, `velocity_output_file`, `dipole_nonlocal`, `write_density`, `psi_format`, `psi_file`, `kernels`, `pair_type`, `xc_form`, `n1 n2 n3`, `nbnd_file`, `iv`, `ic`, `n_val`, `n_cond`, `pair_file`, `a1 a2 a3` (bohr), `alpha_lr`, `coulomb_sum`, `lr_direction`, `g_cutoff`, `q_pair`, `overlap_output_file`, `minimum_image`, `image_shells`, `density_source`, `n_occ`, `write_nonloc`, `g_bands`, `pwfn_file`, `psi_phase`, `n_g_max`, `psi_spin`, `psi_normalize`, `dipole_file`, `dipole_kind`, `dipole_tol`, `fxcg_file`, `kernel_format` |
+| `&kernel`  | import_exciting            | `exciting_dir`, `exciting_file` and, as for import, `nbnd_file`, `iv`, `ic`, `write_*`, `psi_*`, `dipole_*` |
 | `&casida`  | exciton, trion and biexciton (with `&kernel`) | `kernel_file`, `kernel_scale`, `epsilon`, `corr_file`, `x_corr`, `w_file`, `epsilon_ee`, `ee_spin_factor`, `exciton_energy`, `weighting`, `pair_file`, `band_energy_file`, `pole_file`, `scissor`, `write_epsilon`, `dipole_file`, `write_vectors`, `spectra`, `oscillator`, `lineshape`, `broadening`, `omega_*`, `solver`, `n_states`, `solver_tol`, `max_iter_eig`, `epsilon_tol`, `max_lanczos`, `tamm_dancoff`, `trion_model`, `eh_kernel`, `trion_spin`, `ik_trion`, `screening_length`, `electron_spin`, `hole_spin`, `q_biexciton`, `k_radius`, `n_center`, `k_center`, `e_window` |
 | `&dmft`    | dmft                       | `dos_file`, `n_site`, `n_orb`, `n_eps`, `d_eps`, `dos_column_map`, `imp_site`, `n_corr`, `temperature`, `n_matsubara`, `u_start`, `u_step`, `n_u`, `j_over_u`, `mix`, `tol_sigma`, `update_mu`, `n_electrons` |
 | `&fxc`     | fxc                        | `dos_file`, `n_orb`, `n_eps`, `skip_cols`, `sigma_file`, `n_w`, `mu`, `mu0`, `delta`, `a_sr`, `a_si`, `bubble_range`, `write_orbital` |
@@ -242,6 +244,7 @@ equations behind every option are in `docs/bee_subroutines.tex`.
 | calculation | Files |
 |-------------|-------|
 | import  | `psi_file`, `dipole_file`, `velocity_matrix.dat`, `density.dat`, `weight.dat`, `kpoints.dat` (full mesh: Cartesian and crystal k, source QE k-point, symmetry operation, time reversal), `band_energies.dat`, `energy` (band `ic`, Hartree); all in mesh order |
+| import_exciting | the files of `import`; without `exciting_file` no `psi_file` and no `density.dat`. k-points in the order of exciting (k1 fastest) |
 | kmesh   | `kpoints_card.txt` (`K_POINTS crystal` card for the nscf run) |
 | psi     | `psi_file`, `band_energies.dat` (band energies in eV, one line per k-point), `kpoints_pwfn.dat` |
 | dipole  | `dipole_file` (k, n, m: three lines x, y, z), `band_energies.dat`, `kpoints_pwfn.dat` |

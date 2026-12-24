@@ -22,6 +22,7 @@ module bee_input
                       image_shells, density_source, n_occ, write_nonloc,   &
                       g_bands, pwfn_file, psi_phase, n_g_max, psi_spin,    &
                       psi_normalize, dipole_file, dipole_kind, dipole_tol, &
+                      exciting_dir, exciting_file,                         &
                       qe_save_dir, k_mesh, k_shift, write_psi, write_dipole, &
                       write_velocity, velocity_output_file, dipole_nonlocal, &
                       write_density, psi_format, kpoints_file, fxcg_file, &
@@ -218,6 +219,13 @@ contains
                if (pair_type == 'window') pair_file = 'pairs_window.dat'
             end if
          end if
+      case ('import_exciting')
+         call keyword(psi_phase, 'psi_phase', [character(8) :: 'bloch', 'periodic'])
+         call keyword(dipole_kind, 'dipole_kind', &
+              [character(8) :: 'position', 'momentum', 'nabla'])
+         call keyword(psi_format, 'psi_format', [character(8) :: 'text', 'binary'])
+         call require(nbnd_file >= 0, 'nbnd_file must be >= 0')
+         call require(dipole_tol >= 0.0_dp, 'dipole_tol must be >= 0')
       case ('import')
          call keyword(psi_phase, 'psi_phase', &
               [character(8) :: 'bloch', 'periodic', 'legacy'])
@@ -415,6 +423,8 @@ contains
       select case (calculation)
       case ('kernel', 'density')
          write(stdout, nml=system); write(stdout, nml=kernel)
+      case ('import_exciting')
+         write(stdout, nml=kernel)
       case ('psi', 'dipole', 'import', 'kmesh')
          write(stdout, nml=kernel)
       case ('exciton', 'trion', 'biexciton')

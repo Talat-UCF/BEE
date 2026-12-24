@@ -5,6 +5,7 @@
 !>
 !> From QE           : calculation = 'import' (QE save directory), 'kmesh'
 !>                     ('psi', 'dipole' for pw2casino files)
+!> From exciting     : calculation = 'import_exciting' (BSE run directory)
 !> Static properties : calculation = 'density', 'kernel', 'exciton', 'trion'
 !> Dynamics          : calculation = 'dmft', 'fxc', 'tddft', 'qed_tddft'
 program bee
@@ -16,6 +17,7 @@ program bee
    use bee_parallel
    use bee_input,     only: read_input
    use bee_kernels,   only: run_kernels
+   use bee_exciting,  only: run_import_exciting
    use bee_casida,    only: run_casida
    use bee_trion,     only: run_trion
    use bee_biexciton, only: run_biexciton
@@ -55,6 +57,7 @@ program bee
          call run_casida(.true.)
       end if
    case ('biexciton'); call run_biexciton()
+   case ('import_exciting'); call run_import_exciting()
    case ('dmft');    call run_dmft()
    case ('fxc');     call run_fxc()
    case ('density'); call run_density()

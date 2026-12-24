@@ -77,6 +77,9 @@ tests on this data cover the iterative solver, the poles, the dynamics, and
 the trion and exciton runs with momentum q (`tests/si/trion`), and the
 biexcitons (`tests/si/biexciton`).
 
+`make check` also imports a small exciting run (`tests/exciting`, needs no
+HDF5). `import_exciting` needs `HDF5=yes` only for the wavefunctions.
+
 ## 4. Running
 
     bin/bee.x bee.in > bee.out                  # serial

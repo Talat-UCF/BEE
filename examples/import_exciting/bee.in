@@ -1,0 +1,23 @@
+! BEE input: read the directory of an exciting BSE run (<xs xstype="BSE">,
+! momentum transfer 0). Writes band_energies.dat, weight.dat, kpoints.dat,
+! energy (band ic), dipole_matrix.dat, velocity_matrix.dat and, with
+! exciting_file, psi_grid.dat and density.dat. At the end it prints nk, a1,
+! a2, a3, n1, n2, n3 for the inputs of the next steps.
+!
+! exciting: tasks xsgeneigvec and writepmatxs (both are part of every BSE
+! run) for the energies and dipoles. For the wavefunctions also the task
+! fastBSE_groundstate_properties (exciting built with HDF5), with the
+! attribute h5fname of <xs> and the grid ngridr of <fastBSE>.
+! The k mesh may be shifted (vkloff). BEE must be built with HDF5=yes only
+! if exciting_file is set.
+&control
+  calculation = 'import_exciting'
+/
+&kernel
+  exciting_dir  = './exciting_bse'       ! directory of the exciting run
+  exciting_file = 'fastBSE_output.h5'    ! h5fname; ' ' = no wavefunctions
+  nbnd_file = 0                          ! 0 = all bands of the file
+  iv = 9, ic = 10                        ! energy = eps_ic(k) in Hartree
+  psi_format = 'binary'                  ! 'text' = one "(re,im)" per line
+  ! write_psi = .true., write_dipole = .true., write_density = .true.
+/

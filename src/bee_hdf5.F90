@@ -1,4 +1,5 @@
-!> Minimal reader for the HDF5 files of Quantum ESPRESSO (wfcN.hdf5).
+!> Minimal reader for HDF5 files: Quantum ESPRESSO (wfcN.hdf5) and Yambo
+!> (its databases are netCDF-4 files, which are HDF5 files).
 !>
 !> BEE calls the HDF5 C library directly through ISO_C_BINDING, so it
 !> needs only libhdf5 (version 1.10 or newer), not the HDF5 Fortran
@@ -12,7 +13,7 @@ module bee_hdf5
    implicit none
    private
    public :: h5_available, h5_open, h5_close, h5_attr_int, h5_dims, &
-             h5_read_int2, h5_read_real2
+             h5_read_int2, h5_read_real2, h5_has, h5_read_real
 
    integer, parameter :: hid = c_int64_t     !< hid_t (HDF5 >= 1.10)
 
@@ -33,6 +34,16 @@ module bee_hdf5
       integer(c_size_t) function H5Tget_size(t) bind(C, name='H5Tget_size')
          import :: c_size_t, c_int64_t
          integer(c_int64_t), value :: t
+      end function
+      integer(c_int) function H5Tget_class(t) bind(C, name='H5Tget_class')
+         import :: c_int, c_int64_t
+         integer(c_int64_t), value :: t
+      end function
+      integer(c_int) function H5Lexists(loc, name, lapl) bind(C, name='H5Lexists')
+         import :: c_int, c_int64_t, c_char
+         integer(c_int64_t), value :: loc
+         character(kind=c_char), intent(in) :: name(*)
+         integer(c_int64_t), value :: lapl
       end function
       integer(c_int) function H5Tclose(t) bind(C, name='H5Tclose')
          import :: c_int, c_int64_t
@@ -135,6 +146,8 @@ module bee_hdf5
    logical, save :: initialised = .false.
 #endif
 
+   public :: h5_read_slice
+
 contains
 
    !> .true. if BEE was built with HDF5 support.
@@ -205,6 +218,54 @@ contains
       call no_hdf5(name)
 #endif
    end function h5_attr_int
+
+   !> Slice i of the last (Fortran) dimension of a dataset of 64-bit reals,
+   !> as a list; dims are the dimensions of the whole dataset. Only the slice
+   !> is read from the file.
+   subroutine h5_read_slice(f, name, i, x, dims)
+      integer(c_int64_t),    intent(in)  :: f
+      character(len=*),      intent(in)  :: name
+      integer,               intent(in)  :: i
+      real(dp), allocatable, target, intent(out) :: x(:)
+      integer,  allocatable, intent(out) :: dims(:)
+#ifdef BEE_HDF5
+      integer(c_int64_t) :: d, fs, ms, ty
+      integer(c_int64_t), target :: cd(32), start(32)
+      integer :: nd, j
+      d = H5Dopen2(f, trim(name)//c_null_char, 0_c_int64_t)
+      if (d < 0) call bee_error('h5_read_slice', 'no dataset '//trim(name))
+      ty = H5Dget_type(d)
+      if (H5Tget_size(ty) /= 8) call bee_error('h5_read_slice', 'dataset '// &
+         trim(name)//' is not 64-bit real')
+      fs = H5Dget_space(d)
+      nd = H5Sget_simple_extent_ndims(fs)
+      if (nd < 1 .or. nd > 32) call bee_error('h5_read_slice', &
+         'dataset '//trim(name)//' has no dimensions')
+      if (H5Sget_simple_extent_dims(fs, c_loc(cd), c_null_ptr) < 0) &
+         call bee_error('h5_read_slice', 'cannot read the shape of '//trim(name))
+      allocate(dims(nd))
+      dims = [(int(cd(nd + 1 - j)), j = 1, nd)]
+      if (i < 1 .or. i > dims(nd)) call bee_error('h5_read_slice', &
+         'index out of range in '//trim(name))
+      start = 0
+      start(1) = i - 1
+      cd(1) = 1
+      if (H5Sselect_hyperslab(fs, 0_c_int, c_loc(start), c_null_ptr, &
+                              c_loc(cd), c_null_ptr) < 0) &
+         call bee_error('h5_read_slice', 'bad selection in '//trim(name))
+      ms = H5Screate_simple(int(nd, c_int), c_loc(cd), c_null_ptr)
+      allocate(x(product(cd(1:nd))))
+      if (H5Dread(d, ty, ms, fs, 0_c_int64_t, c_loc(x)) < 0) &
+         call bee_error('h5_read_slice', 'cannot read '//trim(name))
+      if (H5Tclose(ty) < 0) continue
+      if (H5Sclose(ms) < 0) continue
+      if (H5Sclose(fs) < 0) continue
+      if (H5Dclose(d) < 0) continue
+#else
+      allocate(x(0), dims(0))
+      call no_hdf5(name)
+#endif
+   end subroutine h5_read_slice
 
    !> Dimensions of a 2-D dataset in Fortran order (fastest first).
    subroutine h5_dims(f, name, dims)
@@ -286,10 +347,70 @@ contains
 #endif
    end subroutine h5_read_real2
 
+   !> .true. if the root group holds a dataset of this name.
+   logical function h5_has(f, name)
+      integer(c_int64_t), intent(in) :: f
+      character(len=*),   intent(in) :: name
+#ifdef BEE_HDF5
+      h5_has = H5Lexists(f, trim(name)//c_null_char, 0_c_int64_t) > 0
+#else
+      h5_has = .false.
+      call no_hdf5(name)
+#endif
+   end function h5_has
+
+   !> Whole dataset of 32- or 64-bit reals, any number of dimensions, as a
+   !> list in double precision. dims are the dimensions in Fortran order
+   !> (fastest first), so reshape(x, dims) is the array as Fortran wrote it.
+   subroutine h5_read_real(f, name, x, dims)
+      integer(c_int64_t),    intent(in)  :: f
+      character(len=*),      intent(in)  :: name
+      real(dp), allocatable, intent(out) :: x(:)
+      integer,  allocatable, intent(out) :: dims(:)
+#ifdef BEE_HDF5
+      integer(c_int64_t) :: d, s, ty
+      integer(c_int64_t), target :: cd(32)
+      real(c_float),  allocatable, target :: x4(:)
+      real(c_double), allocatable, target :: x8(:)
+      integer :: nd, i
+      integer(i8) :: n
+      d = H5Dopen2(f, trim(name)//c_null_char, 0_c_int64_t)
+      if (d < 0) call bee_error('h5_read_real', 'no dataset '//trim(name))
+      s = H5Dget_space(d)
+      nd = H5Sget_simple_extent_ndims(s)
+      if (nd < 1) call bee_error('h5_read_real', 'dataset '//trim(name)//' has no dimensions')
+      if (H5Sget_simple_extent_dims(s, c_loc(cd), c_null_ptr) < 0) &
+         call bee_error('h5_read_real', 'cannot read the shape of '//trim(name))
+      allocate(dims(nd))
+      dims = [(int(cd(nd + 1 - i)), i = 1, nd)]
+      n = product(cd(1:nd))
+      ty = H5Dget_type(d)
+      if (H5Tget_class(ty) /= 1) call bee_error('h5_read_real', 'dataset '// &
+         trim(name)//' is not real')
+      allocate(x(n))
+      if (H5Tget_size(ty) == 4) then
+         allocate(x4(n))
+         i = H5Dread(d, ty, 0_c_int64_t, 0_c_int64_t, 0_c_int64_t, c_loc(x4))
+         if (i >= 0) x = real(x4, dp)
+      else
+         allocate(x8(n))
+         i = H5Dread(d, ty, 0_c_int64_t, 0_c_int64_t, 0_c_int64_t, c_loc(x8))
+         if (i >= 0) x = x8
+      end if
+      if (i < 0) call bee_error('h5_read_real', 'cannot read '//trim(name))
+      if (H5Tclose(ty) < 0) continue
+      if (H5Sclose(s) < 0) continue
+      if (H5Dclose(d) < 0) continue
+#else
+      allocate(x(0), dims(0))
+      call no_hdf5(name)
+#endif
+   end subroutine h5_read_real
+
 #ifndef BEE_HDF5
    subroutine no_hdf5(what)
       character(len=*), intent(in) :: what
-      call bee_error('bee_hdf5', 'the QE data are in HDF5 format ('//trim(what)// &
+      call bee_error('bee_hdf5', 'the data are in HDF5 format ('//trim(what)// &
          ') but BEE was built without HDF5: rebuild with "make HDF5=yes"'// &
          ' (see INSTALL.md)')
    end subroutine no_hdf5

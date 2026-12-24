@@ -283,6 +283,25 @@ run without symmetry.
 \end{description}
 
 %======================================================================
+\subsection*{Module \code{bee\_exciting}}
+\code{calculation='import\_exciting'} reads the directory of an exciting BSE
+run (zero momentum transfer, spin unpolarised, fixed occupations) and writes
+the files of \code{import}. The k-points (\code{KPOINTS\_QMT001.OUT}, any
+shift \code{vkloff}) keep the order of exciting. The dipoles are
+$\langle n|\mathbf r|m\rangle=-i\,\mathbf p_{nm}/(\epsilon_n-\epsilon_m)$ with
+$\mathbf p_{nm}$ from \code{PMAT\_XS.OUT} and the Kohn--Sham energies of
+\code{EIGVAL\_QMT001.OUT}; exciting is an all-electron code, so there is no
+non-local term. \code{band\_energies.dat} holds the energies of
+\code{exciting\_file} when it is given (GW energies if the BSE run used
+them), else the Kohn--Sham energies. The states are
+$\psi_{n\mathbf k}(\mathbf r)=e^{i\mathbf k\cdot\mathbf r}u_{n\mathbf
+k}(\mathbf r)$ with $u$ from the HDF5 file on the grid \code{ngridr}. The
+all-electron $u$ oscillates near the nuclei: the printed grid norms show
+whether \code{ngridr} is dense enough. The density holds the bands of the
+file only, without core states. A left-handed cell is made right-handed by
+exchanging $\mathbf a_2$ and $\mathbf a_3$.
+
+%======================================================================
 \section{Infrastructure modules}
 \begin{description}
 \item[\code{bee\_kinds}] Kind \code{dp} (64-bit real), $\pi$, $i$,

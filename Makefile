@@ -100,7 +100,7 @@ endif
 SRCS := bee_kinds.f90 bee_parallel.F90 bee_variables.f90 bee_io.f90  \
         bee_input.f90 bee_qe.f90 bee_hdf5.F90 bee_qe_save.f90         \
         bee_symmetry.f90 bee_pseudo.f90 bee_xc.f90 bee_density.f90    \
-        bee_import.f90                                                \
+        bee_import.f90 bee_exciting.f90                               \
         bee_fft.f90 bee_pairs.f90 bee_matrix.f90 bee_solver.F90       \
         bee_intraband.f90 bee_kernels.f90 bee_casida.f90 bee_dmft.f90 \
         bee_fxc.f90 bee_interaction.f90 bee_tddft.f90 bee_trion.f90   \
@@ -108,6 +108,7 @@ SRCS := bee_kinds.f90 bee_parallel.F90 bee_variables.f90 bee_io.f90  \
 OBJS := $(addprefix $(OBJDIR)/,$(addsuffix .o,$(basename $(SRCS))))
 
 CHECKS := check-trion
+CHECKS += check-exciting
 ifeq ($(HDF5),yes)
   CHECKS += check-import check-unfold check-pairs check-solvers check-poles check-dynamics check-trions-q check-biexciton
 endif
@@ -143,6 +144,9 @@ $(OBJDIR)/bee_density.o:   $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_qe.o $(OBJDIR
 $(OBJDIR)/bee_import.o:    $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_qe.o \
                            $(OBJDIR)/bee_qe_save.o $(OBJDIR)/bee_symmetry.o \
                            $(OBJDIR)/bee_density.o $(OBJDIR)/bee_pseudo.o
+$(OBJDIR)/bee_exciting.o:  $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_qe.o \
+                           $(OBJDIR)/bee_hdf5.o $(OBJDIR)/bee_density.o
+$(OBJDIR)/bee.o:           $(OBJDIR)/bee_exciting.o
 $(OBJDIR)/bee_pseudo.o:    $(OBJDIR)/bee_qe_save.o
 $(OBJDIR)/bee_kernels.o:   $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_qe.o $(OBJDIR)/bee_xc.o \
                            $(OBJDIR)/bee_density.o $(OBJDIR)/bee_pairs.o \
@@ -302,6 +306,16 @@ check-biexciton: check-import
           END {printf "   %d states, max |dE| = %.3e eV\n",n,m; \
           if(n<16 || m>1e-5){print "   TEST FAILED"; exit 1} else print "   TEST PASSED"}' \
           tests/si/biexciton/Eq0.ref tests/si/biexciton/Eq0
+
+# Import of an exciting run (diamond, 2x2x2 mesh with vkloff = 0.05 0.15 0.25):
+# the independent-particle epsilon from BEE's dipoles and energies against the
+# one of exciting (bsetype = "IP"); no HDF5 needed
+.PHONY: check-exciting
+check-exciting: $(TARGET)
+> @echo " import of the exciting run tests/exciting/diamond (shifted mesh):"
+> @cd tests/exciting && $(RUN) $(CURDIR)/$(TARGET) import.in > import.out
+> @awk -f tests/exciting/epsilon_ip.awk tests/exciting/epsilon_ip.ref \
+          tests/exciting/band_energies.dat tests/exciting/dipole_matrix.dat
 
 clean:
 > rm -rf $(OBJDIR) $(BINDIR)

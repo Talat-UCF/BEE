@@ -21,6 +21,7 @@ module bee_variables
    !> 'density' : n, |grad n|, lap n (and n(r,r')) from the wavefunctions
    !> 'import'  : read the QE save directory: psi_file, dipole_file,
    !>             density_file, weights, energies (one run; default route)
+   !> 'import_exciting': the same files from an exciting BSE run
    !> 'kmesh'   : K_POINTS card of the full k-point mesh (QE nscf without symmetry)
    !> 'psi'     : psi_file on the real-space grid from QE's pwfn.data
    !> 'dipole'  : dipole_file (interband dipole matrix) from QE's pwfn.data
@@ -131,6 +132,13 @@ module bee_variables
    ! dipole_tol, n_occ (0 = nelec/2), iv, ic, weight_file, energy_file,
    ! energy_v_file; calculation = 'kmesh' uses k_mesh and k_shift.
    character(len=len_path) :: qe_save_dir = ' '   !< outdir/prefix.save
+   ! calculation = 'import_exciting' (module bee_exciting) uses the keywords of
+   ! 'import' above, except n1, n2, n3 (taken from exciting_file), k_mesh,
+   ! k_shift, n_g_max, psi_spin and n_occ (taken from the occupations)
+   character(len=len_path) :: exciting_dir = '.'  !< directory of the exciting run
+   !> HDF5 file with the states (h5fname, in exciting_dir), written by the task
+   !> fastBSE_groundstate_properties; ' ' = no wavefunctions and no density
+   character(len=len_path) :: exciting_file = ' '
    !> full k-point mesh; 0 0 0 = the Monkhorst-Pack mesh of the QE run
    integer  :: k_mesh(3)  = 0
    integer  :: k_shift(3) = 0          !< 0 or 1, as in QE K_POINTS automatic

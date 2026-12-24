@@ -91,6 +91,8 @@ examples/kernel/*.dat
 examples/psi/*.dat
 examples/dipole/*.dat
 examples/qed_tddft/*.dat
+examples/import_exciting/*.dat
+examples/import_exciting/energy
 examples/import/*.dat
 examples/import/energy
 examples/import/kpoints_card.txt
