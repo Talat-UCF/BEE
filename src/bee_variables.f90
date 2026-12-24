@@ -75,6 +75,11 @@ module bee_variables
    !> blank); 'exciton'/'trion': blank = one pair per k-point with
    !> energy_file, else the pairs of this file with band_energy_file
    character(len=len_path) :: pair_file = ' '
+   !> momentum of the exciton pairs, psi_{c,k+q} psi*_{v,k} (crystal
+   !> coordinates; a difference of two k-points of the mesh). Not zero: the
+   !> kernels LR (periodic or slab), vbar, contact and the local ones, with
+   !> v(q+G) including G = 0; needs kpoints_file
+   real(dp) :: q_pair(3) = 0.0_dp
    real(dp) :: a1(3) = 0.0_dp, a2(3) = 0.0_dp, a3(3) = 0.0_dp  !< bohr
    real(dp) :: n_min = 1.0e-12_dp      !< density below which f_xc = 0
    !> long-range kernel f(q) = -alpha_lr/q^2, i.e. -alpha_lr/(4 pi |r-r'|)
@@ -160,7 +165,21 @@ module bee_variables
    real(dp) :: epsilon        = 1.0_dp   !< screening of the e-h kernel
    real(dp) :: x_corr         = 0.0_dp   !< weight of the correlation kernel
    real(dp) :: epsilon_ee     = 1.0_dp   !< screening of W (trions)
-   real(dp) :: ee_spin_factor = 0.5_dp   !< only opposite-spin electron
+   !> trion: 'three_particle' (two electrons and a hole on the k mesh, see
+   !> bee_trion; uses psi_file, kpoints_file, the grid, bands, coulomb_sum and
+   !> g_cutoff of &kernel) or 'fixed_hole' (the original model: hole and second
+   !> electron stay in k_ref; kernel_file and w_file of the kernel run)
+   character(len=16) :: trion_model = 'three_particle'
+   !> three_particle: 'direct' = screened electron-hole attraction W, the
+   !> interaction that a nanoquanta f_xc stands for; 'LR' = the TDDFT kernel LR
+   character(len=8)  :: eh_kernel   = 'direct'
+   character(len=8)  :: trion_spin  = 'both'   !< spins of the electrons
+                                               !< 'singlet', 'triplet', 'both'
+   integer  :: ik_trion = 0                    !< total momentum (0 = ik_ref)
+   !> bohr, layers: W = v/[epsilon_ee (1 + r0 q)]; r0 = 2 pi x the 2D
+   !> polarisability = (eps_xx(0) - 1) |a3|/2 of the supercell
+   real(dp) :: screening_length = 0.0_dp
+   real(dp) :: ee_spin_factor = 0.5_dp   !< fixed_hole: only opposite-spin electron
    real(dp) :: exciton_energy = 0.0_dp   !< eV, trions: E(k) = eps_c + E_exc
    !> 'auto'     : 'symmetric' if the kernel is Hermitian, else 'general'
    !> 'symmetric': sqrt(w) K sqrt(w), Hermitian solver (ZHEEV)

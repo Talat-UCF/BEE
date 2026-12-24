@@ -33,7 +33,7 @@ The keyword \code{calculation} chooses the task:
 \code{density} & static   & \code{bee\_density} \\
 \code{kernel}  & static   & \code{bee\_kernels} (+ \code{bee\_xc}, \code{bee\_density}) \\
 \code{exciton} & static   & \code{bee\_casida} \\
-\code{trion}   & static   & \code{bee\_casida} \\
+\code{trion}   & static   & \code{bee\_trion} (\code{fixed\_hole}: \code{bee\_casida}) \\
 \code{dmft}    & dynamics & \code{bee\_dmft} \\
 \code{fxc}     & dynamics & \code{bee\_fxc} \\
 \code{tddft}   & dynamics & \code{bee\_tddft} (+ \code{bee\_fft}) \\
@@ -64,9 +64,10 @@ The older route \code{pw.x -pw2casino} followed by the runs \code{psi},
 \code{tddft} and \code{qed\_tddft}; \code{density}, needed only by the xc
 kernels with \code{density\_source='file'}.)
 \item \code{kernel}: kernel matrices $F$ (needed by \code{exciton} and
-\code{trion}), $W$ (\code{trion}), and for \code{tddft} the kernels of a band window and the
+the fixed-hole \code{trion}), $W$ (fixed-hole \code{trion}), and for \code{tddft} the kernels of a band window and the
 overlaps between neighbouring k-points.
-\item \code{exciton}, \code{trion}: Casida equation.
+\item \code{exciton}: Casida equation. \code{trion}: two electrons and a hole
+(section~\ref{sec:trion}; uses the files of step 2 only).
 \item \code{dmft}: self-energy on the Matsubara axis. Its analytic
 continuation to real frequencies is done outside BEE.
 \item \code{fxc}: $f_{xc}(\omega)$ from the real-frequency self-energy, so
@@ -453,6 +454,27 @@ matrix is built with FFTs on the grid (\code{coulomb\_periodic}), or as
 factors $y^\dagger My$ with $|\mathbf G|^2<$ \code{g\_cutoff}
 (\code{planewave\_kernels}, \code{kernel\_format='factored'}).
 
+\paragraph{Pairs of momentum $\bq$ (\code{q\_pair}).} The hole is at $\bk$ and
+the electron at $\bk+\bq$, $B_p(\br)=\psi_{c,\bk+\bq}(\br)\psi^*_{v\bk}(\br)$,
+\code{q\_pair} in crystal coordinates (a difference of two points of the mesh).
+$e^{-i\bq\cdot\br}B_p$ is cell periodic, so every kernel that acts between such
+pairs depends on $\bq$: a local kernel $f(\br)$ through the pairs only, the
+Coulomb-like ones also through $v(\bq+\mathbf G)$,
+\begin{equation}
+F_\bq(p,p')=\frac1V\sum_{\mathbf G}y^*_p(\mathbf G)\,f(\bq+\mathbf G)\,
+y_{p'}(\mathbf G),\qquad y_p(\mathbf G)=\Delta V\sum_\br
+e^{-i(\bq+\mathbf G)\cdot\br}B_p(\br).
+\end{equation}
+The term $\mathbf G=0$ is now finite and is included, in \code{LR} and in
+\code{vbar}. Light excites $\bq=0$; pairs with $\bq\neq0$ give the exciton
+dispersion and the exciton--phonon and trion matrix elements. In \code{epsilon\_0} the
+column $xx$ is $1-v(\bq)\chi(\bq,\omega)$ along $\bq$ (the other two are empty),
+from $\langle v\bk|e^{-i\bq\cdot\br}|c\bk+\bq\rangle/|\bq|$ of
+\code{pairs.dat}; if \code{vbar} is part of the kernel, its imaginary part is
+the loss function $-\mathrm{Im}\,\varepsilon^{-1}(\bq,\omega)$. Not available for
+$\bq\neq0$: \code{fxcG}, \code{poles} (they need $f_{xc}$ at this $\bq$),
+\code{Slater}.
+
 \paragraph{Band window (\code{pair\_type='window'}).} All pairs
 $B=\psi_{l\bk}\psi^*_{m\bk}$ of the bands \code{iv-n\_val+1} to
 \code{ic+n\_cond-1}, for the dynamics (section~\ref{sec:tddft}).
@@ -476,7 +498,8 @@ ref})\cdot\mathbf R}B(\br,\bk)$; in an infinite crystal the integral over
 all space conserves the pair momentum and $F(\bk,\bq)$ would be diagonal.
 The off-diagonal trion kernel of BEE (and of the original code) therefore
 belongs to the isolated-cell model (all of $\br,\br'$ in the home cell),
-and no images are added. The original codes measured $|\br-\br'|$ inside
+and no images are added. For the trion of the crystal see
+section~\ref{sec:trion}. The original codes measured $|\br-\br'|$ inside
 the home cell only (lines \code{rl=dsqrt((rx-rxp)**2+...)} of
 \code{F\_tr\_kq\_LR.f} and \code{w\_kq.f}): \code{coulomb\_sum='home'}, always
 used for trion pairs.
@@ -627,7 +650,7 @@ f_c=\frac{\partial^2(n\epsilon_c)}{\partial n^2}
 reproduce results of the original codes.
 \end{description}
 
-\subsection{Exciton and trion: module \code{bee\_casida}}
+\subsection{Exciton and fixed-hole trion: module \code{bee\_casida}}
 \paragraph{\code{run\_casida}.} Tamm--Dancoff form of the Casida equation
 on the k-mesh: for an electron-hole pair (exciton) or an electron bound to
 an exciton (trion) with amplitude $A_\lambda(\bk)$,
@@ -744,6 +767,76 @@ k-independent dipole; \code{'none'} $1$ (density of excitations);
 \code{'legacy'} row $\lambda$ of the eigenvector matrix (original).
 
 %======================================================================
+
+\subsection{Two electrons and a hole: module \code{bee\_trion}}\label{sec:trion}
+\code{calculation='trion'} with \code{trion\_model='three\_particle'}
+(default). The states $|c_1\bk_1,c_2\bk_2,v\bk_3\rangle$ of total momentum
+$\mathbf K$ (\code{ik\_trion}) have
+\begin{equation}
+\bk_3=\bk_1+\bk_2-\mathbf K,
+\end{equation}
+so the hole moves with the electrons. For the amplitudes
+$t(c_1\bk_1,c_2\bk_2,v)$,
+\begin{equation}
+H=\epsilon_{c_1\bk_1}+\epsilon_{c_2\bk_2}-\epsilon_{v\bk_3}
++W_{12}+U_{1h}+U_{2h}.
+\end{equation}
+With $\rho_{n\bk,m}(\mathbf G)=\langle n\bk|e^{-i(\bq+\mathbf G)\cdot\br}
+|m\,\bk+\bq\rangle$ and $N_k$ k-points,
+\begin{gather}
+W_{12}\,t=\frac1{N_kV}\sum_{\bq\mathbf G}w(\bq+\mathbf G)
+\rho_{c_1\bk_1,c_1'}(\mathbf G)\,\rho^*_{c_2'\bk_2-\bq,c_2}(\mathbf G)\;
+t(c_1'\,\bk_1+\bq,c_2'\,\bk_2-\bq,v),\\
+U_{1h}\,t=-\frac1{N_kV}\sum_{\bq\mathbf G}w(\bq+\mathbf G)
+\rho_{c_1\bk_1,c_1'}(\mathbf G)\,\rho^*_{v\bk_3,v'}(\mathbf G)\;
+t(c_1'\,\bk_1+\bq,c_2\bk_2,v')
+\quad(\code{eh\_kernel='direct'}),
+\end{gather}
+and $U_{2h}$ by exchange of the electrons. The screened interaction is
+\begin{equation}
+w(\mathbf p)=\frac{v(\mathbf p)}{\varepsilon_{ee}\,(1+r_0|\mathbf p_\parallel|)},
+\end{equation}
+$v$ the Coulomb interaction of the crystal or of a layer (\code{coulomb\_sum}),
+$\varepsilon_{ee}=$\code{epsilon\_ee}, and for a layer the Rytova--Keldysh
+length $r_0=$\code{screening\_length} $=(\varepsilon_{xx}(0)-1)L/2$,
+$\varepsilon_{xx}$ of the supercell of height $L$. At $\mathbf p=0$ $w$ is replaced by its
+average over a sphere (layer: disc) of the size of one cell of the k mesh. The
+screening is static, and the same $w$ acts between all three particles;
+the electron-hole exchange is not included.
+
+\paragraph{\code{eh\_kernel='LR'}.} The TDDFT kernel $f=-\alpha/(\varepsilon
+|\bq+\mathbf G|^2)$ between pairs. Electron 1 and the hole form a pair of momentum
+$\mathbf Q=\bk_1-\bk_3=\mathbf K-\bk_2$, which the interaction conserves because electron 2 does not
+move, so the kernel $F_{\mathbf Q}$ is needed for all $\mathbf Q$ of the mesh:
+\begin{equation}
+U_{1h}\,t=\frac{w_{\rm s}}{N_k}\sum_{\bk_3'}F_{\mathbf K-\bk_2}(\bk_3,\bk_3')\,
+t(\bk_3'+\mathbf Q,\bk_2),
+\end{equation}
+$w_{\rm s}=2$ (the sum of the QE weights; 1 with spinors), as in the exciton run.
+
+\paragraph{Spin.} Without spin-orbit coupling $t$ is symmetric in the two
+electrons if their spins are paired (\code{singlet}) and antisymmetric for
+parallel spins (\code{triplet}); $H$ is diagonalised in each space
+(\code{trion\_spin}). With spinors only antisymmetric states exist.
+
+\paragraph{Binding energy.} The excitons of all momenta follow from the same
+$U$; the lowest one of each $\bq$ is written to \code{exciton\_dispersion.dat}.
+The trion of momentum $\mathbf K$ can decay into an exciton and an electron with the
+same total momentum, so
+\begin{equation}
+E_b=\min_{\bk_2}\big[E_X(\mathbf K-\bk_2)+\epsilon_c(\bk_2)\big]-E_T .
+\end{equation}
+\code{Eq0} holds $E_T$ from $2\epsilon_c-\epsilon_v$ at \code{ik\_ref}, $E_b$
+(positive: bound), the spin state and the largest component. $E_b$ is a
+difference of two energies that converge differently with the k mesh: check it
+with a denser mesh.
+
+\paragraph{Parallel run.} $W$ and $U$ of one $\bq$ belong to one rank
+($N_k^3(n_c^4+n_c^2n_v^2)$ complex numbers in single
+precision, less for \code{LR}); the lowest states come
+from \code{lowest\_states} of \code{bee\_solver}, with $W+U$ added to $Hx$ by
+\code{interaction}. Routines: \code{pair\_ft} ($\rho$, the sum over $r_3$
+first), \code{interactions}, \code{exciton\_dispersion}, \code{solve}.
 
 \section{Dynamics}
 \subsection{DMFT with IPT: module \code{bee\_dmft}}

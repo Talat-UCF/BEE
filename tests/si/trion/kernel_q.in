@@ -1,0 +1,17 @@
+! LR kernel of the pairs (v k, c k+q), q = (1/2,0,0).
+&control
+  calculation = 'kernel'
+/
+&system
+  nk = 64, ik_ref = 1, weight_file = '../weight.dat'
+/
+&kernel
+  psi_file = '../psi_grid.dat', kpoints_file = '../kpoints.dat'
+  n1 = 15, n2 = 15, n3 = 15
+  nbnd_file = 8, iv = 4, ic = 5
+  a1 = -5.1, 0.0, 5.1
+  a2 =  0.0, 5.1, 5.1
+  a3 = -5.1, 5.1, 0.0
+  g_cutoff = 6.0, kernel_format = 'factored'
+  kernels = 'LR', pair_type = 'exciton', q_pair = 0.5, 0.0, 0.0
+/

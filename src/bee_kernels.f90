@@ -63,7 +63,7 @@ module bee_kernels
    use bee_matrix,  only: write_matrix, write_factors, factors_to_matrix
    implicit none
    private
-   public :: run_kernels
+   public :: run_kernels, read_kpoints, lap_time
 
    integer, parameter :: nknown = 16
    character(len=*), parameter :: known(nknown) = [character(len=8) :: &
@@ -96,7 +96,7 @@ contains
       integer,     allocatable :: shifts(:,:), home(:,:)
       real(dp) :: c_self, g_onsite, csl, x
       integer  :: k, i, r0, r1, np, c0, c1, is, ir, jr, ivb
-      logical  :: need_pairs
+      logical  :: need_pairs, finite_q, with_lr
 
       call parse_kernel_list(kernels, want)
       ivb = iv                                  ! last valence band
@@ -113,6 +113,11 @@ contains
          iv = max(iv, i)
          n_cond = iv - ic + 1; n_val = n_cond
       end if
+
+      finite_q = any(q_pair /= 0.0_dp)
+      if (finite_q .and. (any(want(8:11)) .or. want(13) .or. want(14) .or. want(16))) &
+         call bee_error('run_kernels', 'q_pair /= 0: only the kernels local, LDA, GEA,'// &
+         ' PW91, PBE, corr, LR, vbar and contact')
 
       call grid_setup(n1, n2, n3, a1, a2, a3, g)
       if (ionode) then
@@ -134,7 +139,8 @@ contains
          if (pair_type == 'trion') w%k_hole = ik_ref
          call read_psi_grid(psi_file, g, nk, nbnd_file, &
                             [(iv-n_val+i, i = 1, n_val), (ic+i-1, i = 1, n_cond)], w)
-         call write_pairs(g)
+         if (finite_q) call pair_momentum(g, w)
+         call write_pairs(g, w)
          if (ionode) write(stdout,'(a,i0,a,i0,a,i0,a,i0,a)') ' pairs: ', np, &
             ' (', nk, ' k-points x ', n_val, ' valence x ', n_cond, &
             ' conduction bands), listed in '//trim(pair_file)
@@ -212,7 +218,7 @@ contains
       call image_list(shifts)
       if (want(7) .and. ionode) write(stdout,'(a)') ' LR: Coulomb sum '''// &
          trim(coulomb_sum)//''''
-      if (want(7) .and. .not. use_factors(.true.)) then
+      if (want(7) .and. .not. use_factors(.true.) .and. .not. finite_q) then
          if (coulomb_sum == 'home') then
             call coulomb_setup(g, shifts, minimum_image, coul)
             fr = -(alpha_lr/(4.0_dp*pi))*c_self
@@ -271,10 +277,12 @@ contains
       end if
 
       ! ------------------------------------- plane-wave kernels (q -> 0)
-      if (any(want(11:13))) call gspace_kernels(g, w, np, want(11), want(12), want(13), f)
-      if (want(14) .or. want(15) .or. (want(7) .and. use_factors(.true.))) call &
-         planewave_kernels(g, w, np, want(7) .and. use_factors(.true.), want(14), &
-                           want(15), f)
+      if (any(want(11:13)) .and. .not. finite_q) &
+         call gspace_kernels(g, w, np, want(11), want(12), want(13), f)
+      with_lr = want(7) .and. (use_factors(.true.) .or. finite_q)
+      if (want(14) .or. want(15) .or. with_lr .or. (want(12) .and. finite_q)) call &
+         planewave_kernels(g, w, np, with_lr, want(14), want(15), &
+                           want(12) .and. finite_q, f)
 
       ! ------------------------------------------ TDDFT interaction G
       if (want(10)) call g_tensor(g)
@@ -335,24 +343,104 @@ contains
    !> pair_file: a comment, the line "np nk n_val n_cond iv ic nbnd_file volume
    !> pair_type" (volume in bohr^3), then one line "p k v c" per pair
    !> (band numbers as in psi_file). Read by the exciton/trion step.
-   subroutine write_pairs(g)
-      type(qe_grid), intent(in) :: g
-      integer :: u, k, jv, jc
+   !> For pairs of momentum q (q_pair) the second line ends with q and |q|
+   !> (bohr^-1), and the pair lines are "p k v c k+q (re,im)": the last number is <v k|exp(-iq.r)|c k+q>.
+   subroutine write_pairs(g, w)
+      type(qe_grid),  intent(in) :: g
+      type(psi_grid), intent(in) :: w
+      complex(dp), allocatable :: y(:,:), rho(:)
+      integer :: u, k, jv, jc, p, c0, c1
+      if (allocated(w%kmap)) then
+         p = nk*n_val*n_cond
+         call block_range(p, rank, c0, c1)
+         allocate(y(1, max(1, c1-c0+1)), rho(p))
+         call pair_densities(g, w, p, reshape([0, 0, 0], [3, 1]), nblk, y)
+         rho = zero
+         rho(c0:c1) = y(1, 1:c1-c0+1)
+         call para_sum(rho)
+      end if
       if (.not. ionode) return
       u = open_new(pair_file)
       write(u,'(a)') '# BEE pairs: np nk n_val n_cond iv ic nbnd_file volume(bohr^3)'// &
                      ' pair_type, then lines "p k v c"'
-      write(u,'(7i8,es24.15e3,1x,a)') nk*n_val*n_cond, nk, n_val, n_cond, iv, ic, nbnd_file, &
-                                      g%volume, trim(pair_type)
+      if (allocated(w%kmap)) then
+         write(u,'(7i8,es24.15e3,1x,a,3f16.12,es24.15e3)') nk*n_val*n_cond, nk, n_val, n_cond, iv, ic, &
+                                      nbnd_file, g%volume, trim(pair_type), q_pair, &
+                                      sqrt(sum(matmul(2.0_dp*pi*reciprocal_vectors(g), q_pair)**2))
+      else
+         write(u,'(7i8,es24.15e3,1x,a)') nk*n_val*n_cond, nk, n_val, n_cond, iv, ic, &
+                                      nbnd_file, g%volume, trim(pair_type)
+      end if
       do k = 1, nk
          do jv = 1, n_val
             do jc = 1, n_cond
-               write(u,'(4i8)') pair_index(k, jv, jc), k, iv - n_val + jv, ic + jc - 1
+               p = pair_index(k, jv, jc)
+               if (allocated(w%kmap)) then
+                  write(u,'(5i8,1x,"(",es24.15e3,",",es24.15e3,")")') p, k, iv - n_val + jv, &
+                     ic + jc - 1, w%kmap(k), real(rho(p)), aimag(rho(p))
+               else
+                  write(u,'(4i8)') p, k, iv - n_val + jv, ic + jc - 1
+               end if
             end do
          end do
       end do
       close(u)
    end subroutine write_pairs
+
+   !> k-points of kpoints_file (written by 'import'), crystal coordinates, on
+   !> all ranks.
+   subroutine read_kpoints(xk)
+      real(dp), intent(out) :: xk(:,:)
+      character(len=256) :: line
+      real(dp) :: r(3)
+      integer  :: u, k, i, ios
+      xk = 0.0_dp
+      if (ionode) then
+         u = open_old(kpoints_file)
+         k = 0
+         do
+            read(u, '(a)', iostat=ios) line
+            if (ios /= 0) exit
+            if (len_trim(line) == 0 .or. index(line, '#') > 0) cycle
+            k = k + 1
+            if (k > size(xk, 2)) exit
+            read(line, *, iostat=ios) i, r, xk(:,k)
+            if (ios /= 0) call bee_error('read_kpoints', 'bad line in '//trim(kpoints_file))
+         end do
+         close(u)
+         if (k /= size(xk, 2)) call bee_error('read_kpoints', trim(kpoints_file)// &
+            ' does not hold nk k-points (it is written by calculation = ''import'')')
+      end if
+      call para_bcast(xk)
+   end subroutine read_kpoints
+
+   !> Pairs of momentum q_pair: w%kmap(k) = k-point k + q (up to a reciprocal
+   !> lattice vector) and w%phase = exp(-iq.r).
+   subroutine pair_momentum(g, w)
+      type(qe_grid),  intent(in)    :: g
+      type(psi_grid), intent(inout) :: w
+      real(dp) :: xk(3, nk), x(3), ph
+      integer  :: k, p, r
+      call read_kpoints(xk)
+      if (psi_phase /= 'bloch') call bee_error('pair_momentum', 'q_pair needs'// &
+         ' psi_phase = ''bloch'' wavefunctions')
+      allocate(w%kmap(nk), w%phase(w%r0:w%r1))
+      do k = 1, nk
+         x = xk(:,k) + q_pair
+         w%kmap(k) = 0
+         do p = 1, nk
+            if (all(abs(xk(:,p) - x - anint(xk(:,p) - x)) < 1.0e-5_dp)) w%kmap(k) = p
+         end do
+         if (w%kmap(k) == 0) call bee_error('pair_momentum', 'k + q_pair is not on the'// &
+            ' k mesh: q_pair must be the difference of two k-points')
+      end do
+      do r = w%r0, w%r1
+         ph = 2.0_dp*pi*dot_product(q_pair, g%frac(:,r))
+         w%phase(r) = cmplx(cos(ph), -sin(ph), dp)
+      end do
+      if (ionode) write(stdout,'(a,3f10.6,a)') ' pairs (v,k) -> (c,k+q), q =', q_pair, &
+         ' (crystal coordinates)'
+   end subroutine pair_momentum
 
    subroutine write_kernel(suf, np, f)
       character(len=*), intent(in) :: suf
@@ -706,24 +794,29 @@ contains
 
    !> LR (periodic or slab), LRC and contact as factors y^H M y on the G vectors
    !> |G|^2 < g_cutoff (LRC: G = 0 only), or as matrices built from them.
-   subroutine planewave_kernels(g, w, n, do_lr, do_lrc, do_contact, f)
+   !> Pairs of momentum q: |q+G|^2 < g_cutoff, v(q+G) with G = 0, and vbar, the
+   !> exchange +v(q+G).
+   subroutine planewave_kernels(g, w, n, do_lr, do_lrc, do_contact, do_vbar, f)
       type(qe_grid),  intent(in)  :: g
       type(psi_grid), intent(in)  :: w
       integer,        intent(in)  :: n
-      logical,        intent(in)  :: do_lr, do_lrc, do_contact
+      logical,        intent(in)  :: do_lr, do_lrc, do_contact, do_vbar
       complex(dp),    intent(out) :: f(:,:)
       integer,     allocatable :: mill(:,:)
       complex(dp), allocatable :: y(:,:), m(:,:), d(:,:), y0(:)
       real(dp) :: b(3,3), e(3), s(2)
       integer  :: ng, ig, c0, c1, p, i
-      logical  :: head
-      call g_list(g, merge(g_cutoff, 0.0_dp, do_lr .or. do_contact), mill)
+      logical  :: head, slab
+      slab = coulomb_sum == 'slab'
+      if (slab .and. q_pair(3) /= 0.0_dp) call bee_error('planewave_kernels', &
+         'coulomb_sum = ''slab'' needs q_pair in the plane of the layer')
+      call g_list(g, merge(g_cutoff, 0.0_dp, do_lr .or. do_contact .or. do_vbar), mill, q_pair)
       ng = size(mill, 2)
       call block_range(n, rank, c0, c1)
       allocate(y(ng, c0:max(c0, c1)), m(ng, ng))
       call pair_densities(g, w, n, mill, nblk, y)
       if (ionode) write(stdout,'(a,i0,a)') ' plane waves in the factored kernels: ', ng, &
-         ' (|G|^2 < g_cutoff)'
+         ' (|q+G|^2 < g_cutoff)'
       call lap_time('pair densities on the G vectors')
       if (do_contact) then
          ! part of sum_p int |B_p|^2 kept by the G vectors
@@ -740,6 +833,17 @@ contains
             m(ig, ig) = 1.0_dp/g%volume
          end do
          call put('contact', m, y)
+      end if
+      b = 2.0_dp*pi*reciprocal_vectors(g)
+      if (any(q_pair /= 0.0_dp)) then
+         m = zero
+         do ig = 1, ng
+            m(ig, ig) = coulomb_g(g, b, mill(:,ig), slab, q_pair)/g%volume
+         end do
+         if (do_vbar) call put('vbar', m, y)
+         m = -(alpha_lr/(4.0_dp*pi))*m
+         if (do_lr) call put('LR', m, y)
+         return
       end if
       if (.not. (do_lr .or. do_lrc)) return
       ! G = 0: conj(i e . <c|r|v>) of the q -> 0 term
@@ -761,12 +865,10 @@ contains
       if (do_lrc) call put('LRC', reshape([cmplx(-alpha_lr/g%volume, 0.0_dp, dp)], &
                                           [1,1]), y(1:1,:))
       if (.not. do_lr) return
-      b = 2.0_dp*pi*reciprocal_vectors(g)
       m = zero
       if (head) m(1,1) = -alpha_lr/g%volume
       do ig = 2, ng
-         m(ig, ig) = -(alpha_lr/(4.0_dp*pi))*coulomb_g(g, b, mill(:,ig), &
-                                                       coulomb_sum == 'slab')/g%volume
+         m(ig, ig) = -(alpha_lr/(4.0_dp*pi))*coulomb_g(g, b, mill(:,ig), slab)/g%volume
       end do
       call put('LR', m, y)
    contains
@@ -822,29 +924,12 @@ contains
       complex(dp), allocatable :: s(:,:,:), t(:,:)
       integer,     allocatable :: kpb(:)
       complex(dp) :: ph
-      real(dp) :: r(3), x(3), sg, smin, wv(ivb), wc(ivb+1:max(iv, ic+n_cond))
-      integer  :: mesh(3), lo, hi, nb, u, uo, k, p, i, j, r1, is, ib, m, ndir, ios
-      character(len=256) :: line
+      real(dp) :: x(3), sg, smin, wv(ivb), wc(ivb+1:max(iv, ic+n_cond))
+      integer  :: mesh(3), lo, hi, nb, uo, k, p, i, r1, is, ib, m, ndir, ios
       lo = min(iv - n_val + 1, ic); hi = max(iv, ic + n_cond - 1)
       nb = hi - lo + 1
       allocate(xk(3, nk), kpb(nk), s(nb, nb, nk))
-      if (ionode) then
-         u = open_old(kpoints_file)
-         k = 0
-         do
-            read(u, '(a)', iostat=ios) line
-            if (ios /= 0) exit
-            if (len_trim(line) == 0 .or. index(line, '#') > 0) cycle
-            k = k + 1
-            if (k > nk) exit
-            read(line, *, iostat=ios) i, r, xk(:,k)
-            if (ios /= 0) call bee_error('write_overlaps', 'bad line in '//trim(kpoints_file))
-         end do
-         close(u)
-         if (k /= nk) call bee_error('write_overlaps', trim(kpoints_file)// &
-            ' does not hold nk k-points (it is written by calculation = ''import'')')
-      end if
-      call para_bcast(xk)
+      call read_kpoints(xk)
       ! mesh: number of different coordinates along each direction
       do i = 1, 3
          mesh(i) = 0

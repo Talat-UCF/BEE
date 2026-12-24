@@ -12,6 +12,7 @@
   weight_file = 'weight.dat'
 /
 &casida
+  trion_model    = 'fixed_hole'   ! the original model
   kernel_file    = 'F_tr_kq_LR.dat'
   epsilon        = 0.449
   w_file         = 'W_kq.dat'

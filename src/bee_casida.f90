@@ -64,7 +64,7 @@ module bee_casida
    use bee_qe,       only: read_energies, read_weights
    implicit none
    private
-   public :: run_casida, read_poles
+   public :: run_casida, read_poles, read_band_energies
 
    interface
       subroutine zheev(jobz, uplo, n, a, lda, w, work, lwork, rwork, info)
@@ -96,7 +96,9 @@ contains
       real(dp),    allocatable :: e(:), ev_e(:), wk(:), ev(:), evi(:), wp(:)
       complex(dp), allocatable :: h(:,:), kt(:,:), x(:,:), gp(:,:)
       real(dp),    allocatable :: wbar(:), dg(:), ws(:)
-      integer,     allocatable :: pk(:), pv(:), pc(:)
+      integer,     allocatable :: pk(:), pv(:), pc(:), pkc(:)
+      complex(dp), allocatable :: rhoq(:)
+      real(dp) :: q(4), e1(1)
       type(two_particle_h) :: hd
       character(len=16) :: scheme, method
       real(dp) :: dev, dm, eref, vol
@@ -108,11 +110,13 @@ contains
           'all k-point weights must be > 0')
       if (len_trim(pair_file) > 0) then
          ! ---- several bands: pairs (k, v, c) of pair_file
-         call read_pairs(with_trion, pk, pv, pc, pref, nbh, vol)
+         call read_pairs(with_trion, pk, pv, pc, pkc, rhoq, q, pref, nbh, vol)
          n = size(pk)
          allocate(e(n))
-         call pair_energies(with_trion, pk, pv, pc, e)
+         call pair_energies(with_trion, pk, pv, pc, pkc, e)
          wp = wk(pk)
+         if (allocated(rhoq) .and. ionode) write(stdout,'(a,3f10.6,a)') &
+            ' pairs of momentum q =', q(1:3), ' (crystal coordinates)'
          if (ionode) write(stdout,'(a,i0,a)') ' pairs: ', n, ' from '// &
             trim(pair_file)//', energies from '//trim(band_energy_file)
       else
@@ -130,6 +134,10 @@ contains
          wp = wk
       end if
       eref = e(pref)
+      if (allocated(rhoq)) then              ! the same reference for every q
+         call pair_energies(.false., [ik_ref], pv(pref:pref), pc(pref:pref), [ik_ref], e1)
+         eref = e1(1)
+      end if
       if (with_trion) e = e + exciton_energy/hartree_ev
       ! H = diag(dg) + sqrt(ws) K sqrt(ws)
       dg = e; ws = wp
@@ -292,7 +300,7 @@ contains
          if (write_epsilon) then
             allocate(d(3, n))
             d = zero
-            if (ionode) call read_pair_dipoles(pk, pv, pc, nbh, wp, d)
+            if (ionode) call pair_dipoles(d)
             call para_bcast(d)
          end if
          ns = min(max(1, n_states), n + npole)
@@ -409,11 +417,23 @@ contains
          if (ionode) call write_eigenvectors(full)
       end subroutine write_columns_of_states
 
+      !> d(:,p) = sqrt(w) <v|r|c>, or for pairs of momentum q the component along
+      !> q, i <v k|exp(-iq.r)|c k+q>/|q|, in d(1,p)
+      subroutine pair_dipoles(d)
+         complex(dp), intent(out) :: d(:,:)
+         if (allocated(rhoq)) then
+            d = zero
+            d(1,:) = sqrt(wp)*zi*rhoq/q(4)
+         else
+            call read_pair_dipoles(pk, pv, pc, nbh, wp, d)
+         end if
+      end subroutine pair_dipoles
+
       !> epsilon from all states of LAPACK (rank 0)
       subroutine write_eps_states()
          complex(dp), allocatable :: d(:,:), t(:,:)
          allocate(d(3, n))
-         call read_pair_dipoles(pk, pv, pc, nbh, wp, d)
+         call pair_dipoles(d)
          t = matmul(d, x(1:n,:))
          call eps_file('epsilon_0', vol, ev, abs(t)**2)
          call eps_file('epsilon_ip_0', vol, e, abs(d)**2)
@@ -542,16 +562,22 @@ contains
 
    !> Read pair_file (written by the kernel run): the pairs (k, v, c), the
    !> index of the pair (k_ref, iv, ic), nbnd_file and the cell volume.
-   subroutine read_pairs(with_trion, pk, pv, pc, pref, nbh, vol)
+   !> pkc: k-point of the electron (k, or k+q for pairs of momentum q); rhoq =
+   !> <v k|exp(-iq.r)|c k+q> (allocated for q /= 0 only).
+   subroutine read_pairs(with_trion, pk, pv, pc, pkc, rhoq, q, pref, nbh, vol)
       logical,              intent(in)  :: with_trion
-      integer, allocatable, intent(out) :: pk(:), pv(:), pc(:)
+      integer, allocatable, intent(out) :: pk(:), pv(:), pc(:), pkc(:)
+      complex(dp), allocatable, intent(out) :: rhoq(:)
+      real(dp),             intent(out) :: q(4)      !< crystal; |q| in bohr^-1
       integer,              intent(out) :: pref, nbh
       real(dp),             intent(out) :: vol
-      character(len=16) :: ptype
+      character(len=16)  :: ptype
+      character(len=512) :: line
       integer :: u, ios, np, nkh, nvh, nch, ivh, ich, p, i
       u = open_old(pair_file)
       read(u, *, iostat=ios)
-      read(u, *, iostat=ios) np, nkh, nvh, nch, ivh, ich, nbh, vol, ptype
+      read(u, '(a)', iostat=ios) line
+      if (ios == 0) read(line, *, iostat=ios) np, nkh, nvh, nch, ivh, ich, nbh, vol, ptype
       if (ios /= 0) call bee_error('read_pairs', 'cannot read the header of '// &
                                    trim(pair_file))
       if (nkh /= nk) call bee_error('read_pairs', trim(pair_file)// &
@@ -559,9 +585,17 @@ contains
       if (with_trion .neqv. (trim(ptype) == 'trion')) call bee_error('read_pairs', &
          trim(pair_file)//' holds '//trim(ptype)//' pairs: run the kernel'// &
          ' step with the pair_type of this calculation')
-      allocate(pk(np), pv(np), pc(np))
+      allocate(pk(np), pv(np), pc(np), pkc(np))
+      read(line, *, iostat=i) np, nkh, nvh, nch, ivh, ich, nbh, vol, ptype, q
+      if (i /= 0) q = 0.0_dp
+      if (any(q /= 0.0_dp)) allocate(rhoq(np))
       do i = 1, np
-         read(u, *, iostat=ios) p, pk(i), pv(i), pc(i)
+         if (allocated(rhoq)) then
+            read(u, *, iostat=ios) p, pk(i), pv(i), pc(i), pkc(i), rhoq(i)
+         else
+            read(u, *, iostat=ios) p, pk(i), pv(i), pc(i)
+            pkc(i) = pk(i)
+         end if
          if (ios /= 0 .or. p /= i) call bee_error('read_pairs', &
             'bad pair list in '//trim(pair_file))
       end do
@@ -574,40 +608,48 @@ contains
                                     ' is not in '//trim(pair_file))
    end subroutine read_pairs
 
-   !> E(p) in Hartree from band_energy_file (eV, one line per k-point,
-   !> all bands): eps_c - eps_v + scissor (exciton) or eps_c + scissor
-   !> (trion; the hole is the fixed state (iv, k_ref)).
-   subroutine pair_energies(with_trion, pk, pv, pc, e)
-      logical,  intent(in)  :: with_trion
-      integer,  intent(in)  :: pk(:), pv(:), pc(:)
-      real(dp), intent(out) :: e(:)
-      real(dp), allocatable :: eb(:,:)
+   !> eb(band, k) (eV) from band_energy_file, one line per k-point.
+   subroutine read_band_energies(eb)
+      real(dp), allocatable, intent(out) :: eb(:,:)
       character(len=10000) :: line
-      integer :: u, ios, nb, ik, i
+      real(dp) :: x
+      integer  :: u, ios, nb, ik, i
       u = open_old(band_energy_file)
       read(u, '(a)', iostat=ios) line
       nb = 0
       do                                    ! count the numbers on line 1
-         read(line, *, iostat=ios) (e(1), i = 1, nb + 1)
+         read(line, *, iostat=ios) (x, i = 1, nb + 1)
          if (ios /= 0) exit
          nb = nb + 1
          if (nb > 2000) exit
       end do
-      if (nb < maxval(pc)) call bee_error('pair_energies', trim(band_energy_file)// &
-         ' has fewer bands than the pairs need')
       rewind(u)
       allocate(eb(nb, nk))
       do ik = 1, nk
          read(u, *, iostat=ios) eb(:,ik)
-         if (ios /= 0) call bee_error('pair_energies', trim(band_energy_file)// &
+         if (ios /= 0) call bee_error('read_band_energies', trim(band_energy_file)// &
                                       ' has fewer than nk lines')
       end do
       close(u)
+   end subroutine read_band_energies
+
+   !> E(p) in Hartree from band_energy_file (eV, one line per k-point,
+   !> all bands): eps_c - eps_v + scissor (exciton) or eps_c + scissor
+   !> (trion; the hole is the fixed state (iv, k_ref)).
+   subroutine pair_energies(with_trion, pk, pv, pc, pkc, e)
+      logical,  intent(in)  :: with_trion
+      integer,  intent(in)  :: pk(:), pv(:), pc(:), pkc(:)
+      real(dp), intent(out) :: e(:)
+      real(dp), allocatable :: eb(:,:)
+      integer :: i
+      call read_band_energies(eb)
+      if (size(eb, 1) < maxval(pc)) call bee_error('pair_energies', trim(band_energy_file)// &
+         ' has fewer bands than the pairs need')
       do i = 1, size(pk)
          if (with_trion) then
             e(i) = eb(pc(i), pk(i)) + scissor
          else
-            e(i) = eb(pc(i), pk(i)) - eb(pv(i), pk(i)) + scissor
+            e(i) = eb(pc(i), pkc(i)) - eb(pv(i), pk(i)) + scissor
          end if
       end do
       e = e/hartree_ev

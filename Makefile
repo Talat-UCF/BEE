@@ -103,16 +103,17 @@ SRCS := bee_kinds.f90 bee_parallel.F90 bee_variables.f90 bee_io.f90  \
         bee_import.f90                                                \
         bee_fft.f90 bee_pairs.f90 bee_matrix.f90 bee_solver.F90       \
         bee_intraband.f90 bee_kernels.f90 bee_casida.f90 bee_dmft.f90 \
-        bee_fxc.f90 bee_interaction.f90 bee_tddft.f90 bee.f90
+        bee_fxc.f90 bee_interaction.f90 bee_tddft.f90 bee_trion.f90   \
+        bee.f90
 OBJS := $(addprefix $(OBJDIR)/,$(addsuffix .o,$(basename $(SRCS))))
 
 CHECKS := check-trion
 ifeq ($(HDF5),yes)
-  CHECKS += check-import check-unfold check-pairs check-solvers check-poles check-dynamics
+  CHECKS += check-import check-unfold check-pairs check-solvers check-poles check-dynamics check-trions-q
 endif
 
 .PHONY: all clean check check-trion check-import check-unfold check-pairs \
-        check-solvers check-poles check-dynamics
+        check-solvers check-poles check-dynamics check-trions-q
 
 all: $(TARGET)
 
@@ -160,7 +161,9 @@ $(OBJDIR)/bee_intraband.o: $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_io.o
 $(OBJDIR)/bee_tddft.o:     $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_io.o $(OBJDIR)/bee_fft.o \
                            $(OBJDIR)/bee_qe.o $(OBJDIR)/bee_interaction.o \
                            $(OBJDIR)/bee_intraband.o
-$(OBJDIR)/bee.o:           $(OBJDIR)/bee_input.o $(OBJDIR)/bee_kernels.o $(OBJDIR)/bee_import.o \
+$(OBJDIR)/bee_trion.o:     $(OBJDIR)/bee_casida.o $(OBJDIR)/bee_kernels.o $(OBJDIR)/bee_solver.o \
+                           $(OBJDIR)/bee_pairs.o
+$(OBJDIR)/bee.o:           $(OBJDIR)/bee_trion.o $(OBJDIR)/bee_input.o $(OBJDIR)/bee_kernels.o $(OBJDIR)/bee_import.o \
                            $(OBJDIR)/bee_casida.o $(OBJDIR)/bee_dmft.o $(OBJDIR)/bee_fxc.o \
                            $(OBJDIR)/bee_density.o $(OBJDIR)/bee_tddft.o
 
@@ -267,6 +270,27 @@ check-dynamics: check-pairs
      (cd tests/model/run && $(RUN) $(CURDIR)/$(TARGET) tddft.in > tddft.out) && \
      python3 tests/model/two_band.py compare tests/model/run; \
    else echo "   skipped (python3 with numpy not found)"; fi
+
+# Two electrons and a hole on the mesh against a supercell calculation made
+# without BEE; excitons of momentum q from the exciton run and the trion run
+check-trions-q: check-import
+> @echo " trions, two electrons and a hole on the mesh, against a supercell (Si):"
+> @cd tests/si/trion && $(RUN) $(CURDIR)/$(TARGET) trion.in > trion.out
+> @awk '/^\#/ {next} FNR==NR {a[$$3 $$1]=$$2; next} \
+          {k=$$4 $$1; if(k in a){d=a[k]-$$2; if(d<0)d=-d; if(d>m)m=d; n++}} \
+          END {printf "   %d states, max |dE| = %.3e eV\n",n,m; \
+          if(n<16 || m>1e-5){print "   TEST FAILED"; exit 1} else print "   TEST PASSED"}' \
+          tests/si/trion/Eq0.ref tests/si/trion/Eq0
+> @echo " excitons of momentum q, exciton run against trion run (Si):"
+> @cd tests/si/trion && $(RUN) $(CURDIR)/$(TARGET) kernel_q.in > kernel_q.out && \
+     $(RUN) $(CURDIR)/$(TARGET) exciton_q.in > exciton_q.out && \
+     awk '!/^\#/ {print $$2; exit}' Eq0 > Eq0_q.out && \
+     $(RUN) $(CURDIR)/$(TARGET) trion_lr.in > trion_lr.out
+> @awk '/^\#/ {next} FNR==NR {e=$$1; next} \
+          $$1>0.499 && $$1<0.501 && $$2<1e-6 && $$3<1e-6 {d=$$4-e; if(d<0)d=-d; n++} \
+          END {printf "   lowest exciton at q = (1/2,0,0): %.6f eV, |dE| = %.3e eV\n",e,d; \
+          if(n!=1 || d>1e-6){print "   TEST FAILED"; exit 1} else print "   TEST PASSED"}' \
+          tests/si/trion/Eq0_q.out tests/si/trion/exciton_dispersion.dat
 
 clean:
 > rm -rf $(OBJDIR) $(BINDIR)

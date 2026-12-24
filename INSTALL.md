@@ -72,7 +72,9 @@ found: add its directory to `LD_LIBRARY_PATH` if `bee.x` reports a missing
 `libhdf5.so`. With `HDF5=yes`, `make check` also runs the import tests on
 `tests/si/si.save` (full mesh) and `tests/si/si_ibz.save` (irreducible
 k-points, unfolded by symmetry and compared with the full mesh), and a
-4 valence x 4 conduction band exciton with epsilon(omega) on both.
+4 valence x 4 conduction band exciton with epsilon(omega) on both. The other
+tests on this data cover the iterative solver, the poles, the dynamics, and
+the trion and exciton runs with momentum q (`tests/si/trion`).
 
 ## 4. Running
 

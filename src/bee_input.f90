@@ -25,7 +25,7 @@ module bee_input
                       qe_save_dir, k_mesh, k_shift, write_psi, write_dipole, &
                       write_velocity, velocity_output_file, dipole_nonlocal, &
                       write_density, psi_format, kpoints_file, fxcg_file, &
-                      kernel_format
+                      kernel_format, q_pair
    namelist /casida/  kernel_file, corr_file, w_file, kernel_scale,       &
                       epsilon, x_corr, epsilon_ee, ee_spin_factor,         &
                       exciton_energy, weighting, herm_tol, write_vectors,  &
@@ -34,7 +34,9 @@ module bee_input
                       temperature_em, emission_scale, pair_file,           &
                       band_energy_file, dipole_file, scissor, write_epsilon, &
                       pole_file, solver, n_states, solver_tol,             &
-                      max_iter_eig, epsilon_tol, max_lanczos, tamm_dancoff
+                      max_iter_eig, epsilon_tol, max_lanczos, tamm_dancoff, &
+                      trion_model, eh_kernel, trion_spin, ik_trion,        &
+                      screening_length
    namelist /dmft/    dos_file, n_orb, n_eps, mu, n_site, imp_site,       &
                       n_corr, dos_column_map, d_eps, i_fermi, temperature, &
                       n_matsubara, u_start, u_step, n_u, j_over_u,         &
@@ -188,6 +190,9 @@ contains
                'minimum_image and image_shells need pair_type = ''exciton'''// &
                ' (fixed-hole pairs are an isolated-cell model, see the docs)')
          end if
+         if (any(q_pair /= 0.0_dp)) call require(pair_type == 'exciton' .and. &
+            coulomb_sum /= 'home', 'q_pair needs pair_type = ''exciton'' and'// &
+            ' coulomb_sum = ''periodic'' or ''slab''')
          call require(.not. (minimum_image .and. any(image_shells > 0)), &
                       'use either minimum_image or image_shells, not both')
          if (len_trim(kernel_prefix) == 0) then
@@ -262,6 +267,30 @@ contains
          call require(broadening > 0.0_dp, 'broadening must be > 0')
          if (calculation == 'trion') &
             call require(epsilon_ee /= 0.0_dp, 'epsilon_ee must be non-zero')
+         if (calculation == 'trion') then
+            call keyword(trion_model, 'trion_model', &
+                 [character(16) :: 'three_particle', 'fixed_hole'])
+            if (trion_model == 'three_particle') then
+               eh_kernel = adjustl(eh_kernel)
+               if (to_lower(eh_kernel) == 'lr') eh_kernel = 'LR'
+               if (eh_kernel /= 'LR') call keyword(eh_kernel, 'eh_kernel', &
+                    [character(8) :: 'direct', 'LR'])
+               call keyword(trion_spin, 'trion_spin', &
+                    [character(8) :: 'both', 'singlet', 'triplet'])
+               call keyword(coulomb_sum, 'coulomb_sum', [character(8) :: 'periodic', 'slab'])
+               call require(n1 > 0 .and. n2 > 0 .and. n3 > 0 .and. iv > 0 .and. ic > 0, &
+                    'trion_model = ''three_particle'' needs n1, n2, n3, a1, a2, a3, iv, ic'// &
+                    ' and psi_file in &kernel (set trion_model = ''fixed_hole'' for the'// &
+                    ' original model with kernel_file and w_file)')
+               call require(psi_phase == 'bloch', 'trion_model = ''three_particle'' needs'// &
+                    ' wavefunctions with psi_phase = ''bloch''')
+               call require(epsilon_ee > 0.0_dp .and. screening_length >= 0.0_dp, &
+                    'epsilon_ee must be > 0 and screening_length >= 0')
+               call require(screening_length == 0.0_dp .or. coulomb_sum == 'slab', &
+                    'screening_length belongs to coulomb_sum = ''slab''')
+               call require(ik_trion >= 0 .and. ik_trion <= nk, 'ik_trion out of range')
+            end if
+         end if
          if (len_trim(pole_file) > 0) then
             call require(calculation == 'exciton', &
                'pole_file needs calculation = ''exciton''')
@@ -381,6 +410,8 @@ contains
          write(stdout, nml=kernel)
       case ('exciton', 'trion')
          write(stdout, nml=system); write(stdout, nml=casida)
+         if (calculation == 'trion' .and. trion_model == 'three_particle') &
+            write(stdout, nml=kernel)
       case ('dmft')
          write(stdout, nml=dmft)
       case ('fxc')

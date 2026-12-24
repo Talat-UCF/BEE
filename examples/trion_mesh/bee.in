@@ -1,0 +1,27 @@
+! BEE input: trion of a WS2 monolayer, two electrons and one hole on the full
+! k mesh (static). One run, after import; no kernel run is needed.
+! Values of nk, ik_ref, n1..n3, a1..a3: printed by the import run.
+&control
+  calculation = 'trion'
+/
+&system
+  nk = 576, ik_ref = 201              ! ik_ref: K, zero of the energies
+  weight_file = 'weight.dat'
+/
+&kernel
+  psi_file = 'psi_grid.dat', kpoints_file = 'kpoints.dat'
+  n1 = 30, n2 = 30, n3 = 180, nbnd_file = 18
+  iv = 13, ic = 14, n_val = 1, n_cond = 1
+  a1 =  6.0027, 0.0,    0.0           ! bohr
+  a2 = -3.0014, 5.1985, 0.0
+  a3 =  0.0,    0.0,   37.7945
+  coulomb_sum = 'slab', g_cutoff = 6.0
+/
+&casida
+  band_energy_file = 'band_energies.dat'
+  eh_kernel = 'direct'                ! or 'LR' (alpha_lr, epsilon)
+  epsilon_ee = 1.0                    ! screening of the surroundings
+  screening_length = 71.6             ! bohr, 2 pi x 2D polarisability
+  ik_trion = 201                      ! total momentum K (0 = ik_ref)
+  trion_spin = 'both', n_states = 6
+/

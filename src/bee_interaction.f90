@@ -191,13 +191,17 @@ contains
       character(len=16), intent(out) :: ptype
       real(dp),          intent(out) :: vol
       integer  :: u, ios, nkh, h(5), i, j
-      real(dp) :: x(3)
-      character(len=256) :: line
+      real(dp) :: x(3), q(3)
+      character(len=512) :: line
       x = 0.0_dp; ptype = ' '
       if (ionode) then
          u = open_old(pair_file)
          read(u, '(a)') line
-         read(u, *, iostat=ios) np, nkh, h, vol, ptype
+         read(u, '(a)') line
+         read(line, *, iostat=ios) np, nkh, h, vol, ptype, q
+         if (ios == 0 .and. any(q /= 0.0_dp)) call bee_error('read_pair_list', &
+            trim(pair_file)//' holds pairs of momentum q (q_pair); light excites q = 0')
+         read(line, *, iostat=ios) np, nkh, h, vol, ptype
          if (ios /= 0) call bee_error('read_pair_list', 'cannot read the header of '// &
                                       trim(pair_file))
          if (nkh /= nk) call bee_error('read_pair_list', trim(pair_file)// &

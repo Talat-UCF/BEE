@@ -32,6 +32,10 @@ module bee_pairs
       integer :: r0 = 1, r1 = 0, npol = 1, nv = 0, nc = 0, nk = 0
       integer :: k_hole = 0        !< > 0: hole fixed at this k-point (trion)
       complex(dp), allocatable :: psi(:,:,:,:)
+      !> pairs of momentum q: the electron at k is taken at kmap(k) = k + q;
+      !> phase = exp(-iq.r) on r0..r1 leaves the cell-periodic part of B
+      integer,     allocatable :: kmap(:)
+      complex(dp), allocatable :: phase(:)
    end type psi_grid
 
    !> Fourier transform of K(r - r') on the doubled grid m(1) x m(2) x m(3)
@@ -159,7 +163,7 @@ contains
       logical,        intent(in)  :: electron
       integer,        intent(in)  :: p0, p1
       complex(dp),    intent(out) :: b(:,:)
-      integer :: p, k, kv, jv, jc, is, n
+      integer :: p, k, kc, kv, jv, jc, is, n
       n = w%r1 - w%r0 + 1
       do p = p0, p1
          jc = mod(p - 1, w%nc) + 1
@@ -172,13 +176,15 @@ contains
          end if
          jv = mod((p - 1)/w%nc, w%nv) + 1
          k  = (p - 1)/(w%nc*w%nv) + 1
-         kv = k
+         kv = k; kc = k
          if (w%k_hole > 0) kv = w%k_hole
-         b(1:n, p-p0+1) = w%psi(:, 1, w%nv+jc, k)*conjg(w%psi(:, 1, jv, kv))
+         if (allocated(w%kmap)) kc = w%kmap(k)
+         b(1:n, p-p0+1) = w%psi(:, 1, w%nv+jc, kc)*conjg(w%psi(:, 1, jv, kv))
          do is = 2, w%npol
             b(1:n, p-p0+1) = b(1:n, p-p0+1) &
-                             + w%psi(:, is, w%nv+jc, k)*conjg(w%psi(:, is, jv, kv))
+                             + w%psi(:, is, w%nv+jc, kc)*conjg(w%psi(:, is, jv, kv))
          end do
+         if (allocated(w%phase)) b(1:n, p-p0+1) = w%phase*b(1:n, p-p0+1)
       end do
    end subroutine pair_block
 
@@ -235,15 +241,19 @@ contains
    !> with the interaction cut off at |z - z'| = |a3|/2,
    !>   4 pi/G^2 [1 - exp(-G_xy |a3|/2) cos(G_z |a3|/2)],
    !> so that the periodic images along a3 do not interact. 0 for G = 0.
-   real(dp) function coulomb_g(g, b, mill, slab) result(vg)
+   !> With q (crystal coordinates): v(q + G).
+   real(dp) function coulomb_g(g, b, mill, slab, q) result(vg)
       type(qe_grid), intent(in) :: g
       real(dp),      intent(in) :: b(3,3)          !< reciprocal vectors (columns)
       integer,       intent(in) :: mill(3)
       logical,       intent(in) :: slab
+      real(dp), optional, intent(in) :: q(3)
       real(dp) :: gv(3), g2, gz, gxy, l
       vg = 0.0_dp
-      if (all(mill == 0)) return
-      gv = matmul(b, real(mill, dp))
+      gv = real(mill, dp)
+      if (present(q)) gv = gv + q
+      if (all(abs(gv) < 1.0e-9_dp)) return
+      gv = matmul(b, gv)
       g2 = sum(gv**2)
       vg = 4.0_dp*pi/g2
       if (.not. slab) return
@@ -336,13 +346,17 @@ contains
    end subroutine coulomb_periodic
 
    !> Miller indices of the G vectors with |G|^2 < ecut (Ry) that the grid
-   !> can represent; G = 0 is the first one.
-   subroutine g_list(g, ecut, mill)
+   !> can represent; G = 0 is the first one. With q (crystal coordinates):
+   !> |q + G|^2 < ecut, and G = 0 in any case.
+   subroutine g_list(g, ecut, mill, q)
       type(qe_grid),        intent(in)  :: g
       real(dp),             intent(in)  :: ecut
       integer, allocatable, intent(out) :: mill(:,:)
-      real(dp) :: b(3,3)
+      real(dp), optional,   intent(in)  :: q(3)
+      real(dp) :: b(3,3), q0(3)
       integer  :: h(3), i, j, k, n, pass
+      q0 = 0.0_dp
+      if (present(q)) q0 = q
       b = 2.0_dp*pi*reciprocal_vectors(g)
       h = ([g%n1, g%n2, g%n3] - 1)/2
       do pass = 1, 2
@@ -351,7 +365,7 @@ contains
             do j = -h(2), h(2)
                do k = -h(3), h(3)
                   if (i == 0 .and. j == 0 .and. k == 0) cycle
-                  if (sum(matmul(b, real([i,j,k], dp))**2) >= ecut) cycle
+                  if (sum(matmul(b, q0 + real([i,j,k], dp))**2) >= ecut) cycle
                   n = n + 1
                   if (pass == 2) mill(:,n) = [i, j, k]
                end do

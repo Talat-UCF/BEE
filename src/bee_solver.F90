@@ -41,7 +41,18 @@ module bee_solver
       complex(dp), allocatable :: k(:,:)    !< S K S, columns of this rank
       type(kernel_factors), allocatable :: fs(:)   !< y S and M
       complex(dp), allocatable :: g(:,:)    !< S g of the pairs of this rank
+      !> other interactions (trions, see bee_trion): hx <- hx + V x
+      procedure(add_to_hx), pointer, nopass :: add => null()
    end type two_particle_h
+
+   abstract interface
+      subroutine add_to_hx(m, x, hx)
+         import :: dp
+         integer,     intent(in)    :: m
+         complex(dp), intent(in)    :: x(:,:)
+         complex(dp), intent(inout) :: hx(:,:)
+      end subroutine add_to_hx
+   end interface
 
    interface
       subroutine zgemm(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
@@ -121,6 +132,7 @@ contains
             hx(i,j) = h%d(i)*x(i,j)
          end do
       end do
+      if (associated(h%add)) call h%add(m, x, hx)
       if (allocated(h%fs)) then
          do j = 1, size(h%fs)
             ng = h%fs(j)%ng
