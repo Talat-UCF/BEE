@@ -908,6 +908,32 @@ ranks by their cost. The lowest states come from \code{lowest\_states} of
 numbers), \code{interactions} ($\rho$, $w$), \code{exciton\_matrices} ($U_\bq$,
 $E_X$), \code{repulsion} ($W^{ee}$, $W^{hh}$), \code{solve}.
 
+\subsection{$W$ from Yambo: module \code{bee\_yambo\_w}}\label{sec:yambow}
+With \code{yambo\_w\_dir} the trion and biexciton runs replace the model
+$w(\bq+\mathbf G)$ by the static $W_{\mathbf G\mathbf G'}(\bq)$ of a Yambo run
+(\code{ndb.em1s}, read by \code{bee\_yambo}):
+\begin{equation}
+\langle c_1\bk_1,c_2\bk_2|W|c_1'\,\bk_1+\bq,c_2'\,\bk_2-\bq\rangle=\frac1{N_kV}
+\sum_{\mathbf G\mathbf G'}\rho_{c_1\bk_1,c_1'}(\mathbf G)\,W_{\mathbf G\mathbf G'}(\bq)\,
+\rho^*_{c_2'\bk_2-\bq,c_2}(\mathbf G'),
+\end{equation}
+and the same with a minus sign between electron and hole. Yambo stores $W$ at
+the irreducible $\bq$; the other $\bq$ follow from the symmetries, with
+$W$ transposed for those that include time reversal. For a finite list of
+$\mathbf G$ the vectors obtained from $\bq$ and from $-\bq$ differ slightly, so
+the mean of the two expressions is used and $H$ is Hermitian. The files are
+Hermitian to about $10^{-3}$; the rest is removed.
+
+At $\bq=0$ the elements with $\mathbf G=0$ or $\mathbf G'=0$ are averages over the
+small cell around $\bq=0$: of $v$ (\code{ndb.RIM}), and with
+\code{yambo\_bse\_dir} of $W$ (\code{ndb.RIM\_W}). A layer needs the second one,
+because there $W-v$ changes quickly with $\bq$.
+
+With \code{eh\_kernel='LR'} the attraction is still the TDDFT kernel and $W$ acts
+only between equal charges. Routines: \code{yambo\_w\_setup},
+\code{yambo\_w\_matrix} (vectors $\mathbf G$ and $W$ for one $\bq$),
+\code{gram\_w} (the double sum).
+
 \section{Dynamics}
 \subsection{DMFT with IPT: module \code{bee\_dmft}}
 Orbital-spin index $l=(\sigma-1)n_{\rm orb}+m$. Matsubara frequencies

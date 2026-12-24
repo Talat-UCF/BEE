@@ -1,0 +1,24 @@
+! Regression test (after import.in): biexcitons of momentum (1/4,0,0) in bulk Si
+! with the W(q,G,G') of a Yambo run. Reference Eq0_biexciton.ref: supercell, as
+! in trion.in.
+&control
+  calculation = 'biexciton'
+/
+&system
+  nk = 64, ik_ref = 1, weight_file = '../weight.dat'
+/
+&kernel
+  psi_file = '../psi_grid.dat', kpoints_file = '../kpoints.dat'
+  n1 = 15, n2 = 15, n3 = 15
+  nbnd_file = 8, iv = 4, ic = 5
+  a1 = -5.1, 0.0, 5.1
+  a2 =  0.0, 5.1, 5.1
+  a3 = -5.1, 5.1, 0.0
+  g_cutoff = 6.0
+  yambo_save = '../yambo/SAVE', yambo_w_dir = '../yambo/w', w_ng = 15
+/
+&casida
+  band_energy_file = '../band_energies.dat'
+  eh_kernel = 'direct', n_states = 4, e_window = 0.9, q_biexciton = 0.25, 0.0, 0.0
+  electron_spin = 'both', hole_spin = 'both'
+/

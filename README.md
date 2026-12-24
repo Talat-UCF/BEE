@@ -114,6 +114,15 @@ Static properties:
    meshes keep only the k-points within `k_radius` of the valleys `k_center`,
    and set `n_states = 1`. The binding energy needs a dense mesh: compare two
    meshes and two radii.
+   **W from Yambo** (`HDF5=yes`): with `yambo_save` (the `SAVE` folder) and
+   `yambo_w_dir` (the folder of `ndb.em1s`) in `&kernel`, both use the static
+   W(q,G,G') of a Yambo run instead of the model above; `epsilon_ee` and
+   `screening_length` are then ignored. Yambo's k mesh must be the k mesh of
+   the BEE run, from the same QE run. For a layer give also `yambo_bse_dir`,
+   the folder of a BSE run with `rim_w` (`ndb.RIM_W`: W averaged around q = 0);
+   without it the binding is much too large. `w_ng` limits the number of G
+   vectors. `eh_kernel = 'direct'` takes this W for the attraction and the
+   repulsion, `eh_kernel = 'LR'` only for the repulsion.
 
 Dynamics:
 
@@ -207,7 +216,7 @@ comments. Example (`examples/trion/bee.in`):
 |------------|----------------------------|---------------|
 | `&control` | all                        | `calculation`, `verbosity` |
 | `&system`  | density, kernel, exciton, trion, biexciton, tddft, qed_tddft | `nk`, `ik_ref`, `energy_file`, `energy_v_file`, `energy_unit`, `weight_file` |
-| `&kernel`  | import, kmesh, psi, dipole, density, kernel, trion, biexciton | `qe_save_dir`, `k_mesh`, `k_shift`, `write_psi`, `write_dipole`, `write_velocity`, `velocity_output_file`, `dipole_nonlocal`, `write_density`, `psi_format`, `psi_file`, `kernels`, `pair_type`, `xc_form`, `n1 n2 n3`, `nbnd_file`, `iv`, `ic`, `n_val`, `n_cond`, `pair_file`, `a1 a2 a3` (bohr), `alpha_lr`, `coulomb_sum`, `lr_direction`, `g_cutoff`, `q_pair`, `overlap_output_file`, `minimum_image`, `image_shells`, `density_source`, `n_occ`, `write_nonloc`, `g_bands`, `pwfn_file`, `psi_phase`, `n_g_max`, `psi_spin`, `psi_normalize`, `dipole_file`, `dipole_kind`, `dipole_tol`, `fxcg_file`, `kernel_format` |
+| `&kernel`  | import, kmesh, psi, dipole, density, kernel, trion, biexciton | `qe_save_dir`, `k_mesh`, `k_shift`, `write_psi`, `write_dipole`, `write_velocity`, `velocity_output_file`, `dipole_nonlocal`, `write_density`, `psi_format`, `psi_file`, `kernels`, `pair_type`, `xc_form`, `n1 n2 n3`, `nbnd_file`, `iv`, `ic`, `n_val`, `n_cond`, `pair_file`, `a1 a2 a3` (bohr), `alpha_lr`, `coulomb_sum`, `lr_direction`, `g_cutoff`, `q_pair`, `overlap_output_file`, `minimum_image`, `image_shells`, `density_source`, `n_occ`, `write_nonloc`, `g_bands`, `pwfn_file`, `psi_phase`, `n_g_max`, `psi_spin`, `psi_normalize`, `dipole_file`, `dipole_kind`, `dipole_tol`, `fxcg_file`, `kernel_format`, `yambo_save`, `yambo_w_dir`, `yambo_bse_dir`, `w_ng` |
 | `&casida`  | exciton, trion and biexciton (with `&kernel`) | `kernel_file`, `kernel_scale`, `epsilon`, `corr_file`, `x_corr`, `w_file`, `epsilon_ee`, `ee_spin_factor`, `exciton_energy`, `weighting`, `pair_file`, `band_energy_file`, `pole_file`, `scissor`, `write_epsilon`, `dipole_file`, `write_vectors`, `spectra`, `oscillator`, `lineshape`, `broadening`, `omega_*`, `solver`, `n_states`, `solver_tol`, `max_iter_eig`, `epsilon_tol`, `max_lanczos`, `tamm_dancoff`, `trion_model`, `eh_kernel`, `trion_spin`, `ik_trion`, `screening_length`, `electron_spin`, `hole_spin`, `q_biexciton`, `k_radius`, `n_center`, `k_center`, `e_window` |
 | `&dmft`    | dmft                       | `dos_file`, `n_site`, `n_orb`, `n_eps`, `d_eps`, `dos_column_map`, `imp_site`, `n_corr`, `temperature`, `n_matsubara`, `u_start`, `u_step`, `n_u`, `j_over_u`, `mix`, `tol_sigma`, `update_mu`, `n_electrons` |
 | `&fxc`     | fxc                        | `dos_file`, `n_orb`, `n_eps`, `skip_cols`, `sigma_file`, `n_w`, `mu`, `mu0`, `delta`, `a_sr`, `a_si`, `bubble_range`, `write_orbital` |

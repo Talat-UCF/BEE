@@ -75,7 +75,8 @@ k-points, unfolded by symmetry and compared with the full mesh), and a
 4 valence x 4 conduction band exciton with epsilon(omega) on both. The other
 tests on this data cover the iterative solver, the poles, the dynamics, and
 the trion and exciton runs with momentum q (`tests/si/trion`), and the
-biexcitons (`tests/si/biexciton`).
+biexcitons (`tests/si/biexciton`), and both with the W of a Yambo run
+(`tests/si/yambo_w`).
 
 ## 4. Running
 

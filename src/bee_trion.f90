@@ -37,9 +37,10 @@ module bee_trion
    use bee_solver,  only: two_particle_h, lowest_states
    use bee_kernels, only: read_kpoints, lap_time
    use bee_casida,  only: read_band_energies
+   use bee_yambo_w, only: yambo_w_setup, yambo_w_matrix, gram_w
    implicit none
    private
-   public :: run_trion, pair_ft, gram, screened
+   public :: run_trion, pair_ft, gram, screened, write_w_model
 
    type :: block4                             !< single precision: half the memory,
       complex(sp), allocatable :: a(:,:)      !< errors of about 1e-7 eV
@@ -113,9 +114,7 @@ contains
             ' k-points, ', n_val, ' valence x ', n_cond, ' conduction bands'
          write(stdout,'(a,i0,a,3f10.6)') ' total momentum: k-point ', ik_trion, ',', &
             xk(:, ik_trion)
-         write(stdout,'(a,f8.4,a,f10.4,a)') ' W: v/[epsilon_ee (1 + r0 q)], epsilon_ee =', &
-            epsilon_ee, ', r0 =', screening_length, ' bohr, Coulomb sum '''// &
-            trim(coulomb_sum)//''''
+         call write_w_model()
          write(stdout,'(a)') ' electron-hole interaction: '//trim(eh_kernel)
          write(stdout,'(a,f10.3,a)') ' memory of the interactions, all ranks: ', &
             8.0e-9_dp*real(nk, dp)**3*(real(n_cond, dp)**4 + &
@@ -224,13 +223,15 @@ contains
       type(qe_grid),  intent(in) :: g
       type(psi_grid), intent(in) :: w
       real(dp),       intent(in) :: xk(:,:)
-      integer,     allocatable :: mill(:,:)
-      complex(dp), allocatable :: rc(:,:), rv(:,:), rx(:,:)
+      integer,     allocatable :: mill(:,:), milw(:,:)
+      complex(dp), allocatable :: rc(:,:), rv(:,:), rx(:,:), wm(:,:,:)
       real(dp),    allocatable :: v(:)
       real(dp) :: q(3), b(3,3)
-      integer  :: j, own, ng, ig, i
-      logical  :: slab, direct
+      integer  :: j, own, ng, nw, ig, i
+      logical  :: slab, direct, yambo
       slab = coulomb_sum == 'slab'
+      yambo = len_trim(yambo_w_dir) > 0
+      if (yambo) call yambo_w_setup(g)
       direct = eh_kernel == 'direct'
       b = 2.0_dp*pi*reciprocal_vectors(g)
       allocate(wee(j0:j1), weh(j0:j1), ylr(j0:j1))
@@ -242,24 +243,36 @@ contains
             'coulomb_sum = ''slab'' needs a k mesh in the plane of the layer')
          call g_list(g, g_cutoff, mill, q)
          ng = size(mill, 2)
-         if (ionode .and. j == 1) write(stdout,'(a,i0,a)') ' plane waves: ', ng, &
+         if (ionode .and. j == 1 .and. .not. (yambo .and. direct)) &
+            write(stdout,'(a,i0,a)') ' plane waves: ', ng, &
             ' (|q+G|^2 < g_cutoff)'
-         allocate(rc(ng, n_cond**2*nk), rv(ng, merge(n_val**2*nk, 0, direct)), &
+         if (yambo) then
+            call yambo_w_matrix(g, q, own, milw, wm)
+         else
+            milw = mill
+         end if
+         nw = size(milw, 2)
+         allocate(rc(nw, n_cond**2*nk), rv(nw, merge(n_val**2*nk, 0, direct)), &
                   rx(ng, merge(0, n_val*n_cond*nk, direct)), v(ng))
-         call pair_ft(g, w, q, kpq(:,j), mill, n_val, n_cond, n_val, n_cond, own, rc)
+         call pair_ft(g, w, q, kpq(:,j), milw, n_val, n_cond, n_val, n_cond, own, rc)
          if (direct) then
-            call pair_ft(g, w, q, kpq(:,j), mill, 0, n_val, 0, n_val, own, rv)
+            call pair_ft(g, w, q, kpq(:,j), milw, 0, n_val, 0, n_val, own, rv)
          else
             call pair_ft(g, w, q, kpq(:,j), mill, 0, n_val, n_val, n_cond, own, rx)
          end if
          if (rank == own) then
-            do ig = 1, ng
-               v(ig) = screened(g, b, q, mill(:,ig), slab)/(nk*g%volume)
-            end do
-            wee(j)%a = cmplx(gram(rc, v, rc), kind=sp)
-            if (direct) then
-               weh(j)%a = cmplx(-gram(rc, v, rv), kind=sp)
+            if (yambo) then
+               wm = wm/(nk*g%volume)
+               wee(j)%a = cmplx(gram_w(rc, wm, rc), kind=sp)
+               if (direct) weh(j)%a = cmplx(-gram_w(rc, wm, rv), kind=sp)
             else
+               do ig = 1, ng
+                  v(ig) = screened(g, b, q, mill(:,ig), slab)/(nk*g%volume)
+               end do
+               wee(j)%a = cmplx(gram(rc, v, rc), kind=sp)
+               if (direct) weh(j)%a = cmplx(-gram(rc, v, rv), kind=sp)
+            end if
+            if (.not. direct) then
                do ig = 1, ng          ! F = y^H y with the sign put back in h_eh
                   v(ig) = coulomb_g(g, b, mill(:,ig), slab, q)*abs(alpha_lr)/(4.0_dp*pi) &
                           /epsilon*spin/(nk*g%volume)
@@ -273,6 +286,17 @@ contains
          deallocate(rc, rv, rx, v)
       end do
    end subroutine interactions
+
+   subroutine write_w_model()
+      if (len_trim(yambo_w_dir) > 0) then
+         write(stdout,'(a)') ' W: static W(q,G,G'') of the Yambo run '//trim(yambo_w_dir)// &
+            ' (epsilon_ee and screening_length are not used)'
+      else
+         write(stdout,'(a,f8.4,a,f10.4,a)') ' W: v/[epsilon_ee (1 + r0 q)], epsilon_ee =', &
+            epsilon_ee, ', r0 =', screening_length, ' bohr, Coulomb sum '''// &
+            trim(coulomb_sum)//''''
+      end if
+   end subroutine write_w_model
 
    !> a^T diag(v) conj(b)
    function gram(a, v, b) result(c)

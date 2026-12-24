@@ -103,17 +103,17 @@ SRCS := bee_kinds.f90 bee_parallel.F90 bee_variables.f90 bee_io.f90  \
         bee_import.f90                                                \
         bee_fft.f90 bee_pairs.f90 bee_matrix.f90 bee_solver.F90       \
         bee_intraband.f90 bee_kernels.f90 bee_casida.f90 bee_dmft.f90 \
-        bee_fxc.f90 bee_interaction.f90 bee_tddft.f90 bee_trion.f90   \
-        bee_biexciton.f90 bee.f90
+        bee_fxc.f90 bee_interaction.f90 bee_tddft.f90 bee_yambo.f90   \
+        bee_yambo_w.f90 bee_trion.f90 bee_biexciton.f90 bee.f90
 OBJS := $(addprefix $(OBJDIR)/,$(addsuffix .o,$(basename $(SRCS))))
 
 CHECKS := check-trion
 ifeq ($(HDF5),yes)
-  CHECKS += check-import check-unfold check-pairs check-solvers check-poles check-dynamics check-trions-q check-biexciton
+  CHECKS += check-import check-unfold check-pairs check-solvers check-poles check-dynamics check-trions-q check-biexciton check-yambo-w
 endif
 
 .PHONY: all clean check check-trion check-import check-unfold check-pairs \
-        check-solvers check-poles check-dynamics check-trions-q check-biexciton
+        check-solvers check-poles check-dynamics check-trions-q check-biexciton check-yambo-w
 
 all: $(TARGET)
 
@@ -162,7 +162,9 @@ $(OBJDIR)/bee_tddft.o:     $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_io.o $(OBJDIR
                            $(OBJDIR)/bee_qe.o $(OBJDIR)/bee_interaction.o \
                            $(OBJDIR)/bee_intraband.o
 $(OBJDIR)/bee_trion.o:     $(OBJDIR)/bee_casida.o $(OBJDIR)/bee_kernels.o $(OBJDIR)/bee_solver.o \
-                           $(OBJDIR)/bee_pairs.o
+                           $(OBJDIR)/bee_pairs.o $(OBJDIR)/bee_yambo_w.o
+$(OBJDIR)/bee_yambo.o:     $(OBJDIR)/bee_hdf5.o
+$(OBJDIR)/bee_yambo_w.o:   $(OBJDIR)/bee_yambo.o $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_qe.o
 $(OBJDIR)/bee_biexciton.o: $(OBJDIR)/bee_trion.o
 $(OBJDIR)/bee.o:           $(OBJDIR)/bee_trion.o $(OBJDIR)/bee_biexciton.o $(OBJDIR)/bee_input.o $(OBJDIR)/bee_kernels.o $(OBJDIR)/bee_import.o \
                            $(OBJDIR)/bee_casida.o $(OBJDIR)/bee_dmft.o $(OBJDIR)/bee_fxc.o \
@@ -302,6 +304,23 @@ check-biexciton: check-import
           END {printf "   %d states, max |dE| = %.3e eV\n",n,m; \
           if(n<16 || m>1e-5){print "   TEST FAILED"; exit 1} else print "   TEST PASSED"}' \
           tests/si/biexciton/Eq0.ref tests/si/biexciton/Eq0
+
+# trions and biexcitons with the W(q,G,G') of the Yambo run tests/si/yambo
+check-yambo-w: check-import
+> @echo " trions with W from Yambo, against a supercell (Si):"
+> @cd tests/si/yambo_w && $(RUN) $(CURDIR)/$(TARGET) trion.in > trion.out
+> @awk '/^\#/ {next} FNR==NR {a[$$3 $$1]=$$2; next} \
+          {k=$$4 $$1; if(k in a){d=a[k]-$$2; if(d<0)d=-d; if(d>m)m=d; n++}} \
+          END {printf "   %d states, max |dE| = %.3e eV\n",n,m; \
+          if(n<16 || m>1e-5){print "   TEST FAILED"; exit 1} else print "   TEST PASSED"}' \
+          tests/si/yambo_w/Eq0_trion.ref tests/si/yambo_w/Eq0
+> @echo " biexcitons with W from Yambo, against a supercell (Si):"
+> @cd tests/si/yambo_w && $(RUN) $(CURDIR)/$(TARGET) biexciton.in > biexciton.out
+> @awk '/^\#/ {next} FNR==NR {a[$$3 $$4 $$1]=$$2; next} \
+          {k=$$4 $$5 $$1; if(k in a){d=a[k]-$$2; if(d<0)d=-d; if(d>m)m=d; n++}} \
+          END {printf "   %d states, max |dE| = %.3e eV\n",n,m; \
+          if(n<16 || m>1e-5){print "   TEST FAILED"; exit 1} else print "   TEST PASSED"}' \
+          tests/si/yambo_w/Eq0_biexciton.ref tests/si/yambo_w/Eq0
 
 clean:
 > rm -rf $(OBJDIR) $(BINDIR)

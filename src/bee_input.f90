@@ -25,7 +25,8 @@ module bee_input
                       qe_save_dir, k_mesh, k_shift, write_psi, write_dipole, &
                       write_velocity, velocity_output_file, dipole_nonlocal, &
                       write_density, psi_format, kpoints_file, fxcg_file, &
-                      kernel_format, q_pair
+                      kernel_format, q_pair, yambo_save, yambo_w_dir,      &
+                      yambo_bse_dir, w_ng
    namelist /casida/  kernel_file, corr_file, w_file, kernel_scale,       &
                       epsilon, x_corr, epsilon_ee, ee_spin_factor,         &
                       exciton_energy, weighting, herm_tol, write_vectors,  &
@@ -292,6 +293,9 @@ contains
             call require(screening_length == 0.0_dp .or. coulomb_sum == 'slab', &
                  'screening_length belongs to coulomb_sum = ''slab''')
             call require(ik_trion >= 0 .and. ik_trion <= nk, 'ik_trion out of range')
+            call require(w_ng >= 0, 'w_ng must be >= 0')
+            if (len_trim(yambo_w_dir) > 0) call require(len_trim(yambo_save) > 0, &
+                 'yambo_w_dir needs yambo_save, the SAVE folder of the Yambo run')
             call keyword(electron_spin, 'electron_spin', &
                  [character(8) :: 'both', 'singlet', 'triplet'])
             call keyword(hole_spin, 'hole_spin', &

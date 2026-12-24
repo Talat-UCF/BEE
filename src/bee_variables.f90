@@ -148,6 +148,14 @@ module bee_variables
    !> about 4 times smaller and much faster; read by every later step)
    character(len=8) :: psi_format = 'text'
    character(len=len_path) :: kpoints_file = 'kpoints.dat'
+   !> trion (three_particle), biexciton: W(q,G,G') of a Yambo run with the same k
+   !> mesh instead of the model W (epsilon_ee, screening_length), see bee_yambo_w
+   character(len=len_path) :: yambo_save    = ' '  !< SAVE folder (ns.db1)
+   !> folder of ndb.em1s, ndb.cutoff, ndb.RIM; blank = the model W
+   character(len=len_path) :: yambo_w_dir   = ' '
+   !> folder of the BSE, for ndb.RIM_W; blank = W without the RIM-W average
+   character(len=len_path) :: yambo_bse_dir = ' '
+   integer  :: w_ng   = 0        !< G vectors of W; 0 = those of the BSE run, or all
    !> kernel files: 'text' (lines "i j (re,im)"), 'binary' (stream file),
    !> 'auto' (text up to 3000 pairs, else binary; 'factored' for window
    !> pairs) or 'factored' (fxcG, vbar, LR, LRC and contact as y^H M y, a much

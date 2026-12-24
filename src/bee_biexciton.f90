@@ -37,7 +37,8 @@ module bee_biexciton
    use bee_solver,  only: two_particle_h, lowest_states
    use bee_kernels, only: read_kpoints, lap_time
    use bee_casida,  only: read_band_energies
-   use bee_trion,   only: pair_ft, gram, screened
+   use bee_trion,   only: pair_ft, gram, screened, write_w_model
+   use bee_yambo_w, only: yambo_w_setup, yambo_w_matrix, gram_w
    implicit none
    private
    public :: run_biexciton
@@ -132,9 +133,7 @@ contains
             k_radius, ' bohr^-1 of the points k_center'
          write(stdout,'(a,i0,a,i0,a,i0,a,i0,a)') ' states in use: ', ne, ' of ', nk*n_cond, &
             ' electron states, ', nh, ' of ', nk*n_val, ' hole states'
-         write(stdout,'(a,f8.4,a,f10.4,a)') ' W: v/[epsilon_ee (1 + r0 q)], epsilon_ee =', &
-            epsilon_ee, ', r0 =', screening_length, ' bohr, Coulomb sum '''// &
-            trim(coulomb_sum)//''''
+         call write_w_model()
          write(stdout,'(a)') ' electron-hole interaction: '//trim(eh_kernel)
       end if
       call read_psi_grid(psi_file, g, nk, nbnd_file, &
@@ -380,13 +379,15 @@ contains
       type(qe_grid),  intent(in) :: g
       type(psi_grid), intent(in) :: w
       real(dp),       intent(in) :: xk(:,:)
-      integer,     allocatable :: mill(:,:), kq(:), pe(:), ph(:)
-      complex(dp), allocatable :: rc(:,:), rv(:,:), rx(:,:)
+      integer,     allocatable :: mill(:,:), milw(:,:), kq(:), pe(:), ph(:)
+      complex(dp), allocatable :: rc(:,:), rv(:,:), rx(:,:), wm(:,:,:)
       real(dp),    allocatable :: v(:)
       real(dp) :: q(3), b(3,3)
-      integer  :: j, own, ng, ig, i, k, m, n
-      logical  :: slab, direct
+      integer  :: j, own, ng, nw, ig, i, k, m, n
+      logical  :: slab, direct, yambo
       slab = coulomb_sum == 'slab'
+      yambo = len_trim(yambo_w_dir) > 0
+      if (yambo) call yambo_w_setup(g)
       direct = eh_kernel == 'direct'
       b = 2.0_dp*pi*reciprocal_vectors(g)
       call block_range(nk, rank, j0, j1)
@@ -399,33 +400,46 @@ contains
             'coulomb_sum = ''slab'' needs a k mesh in the plane of the layer')
          call g_list(g, g_cutoff, mill, q)
          ng = size(mill, 2)
-         if (ionode .and. j == 1) write(stdout,'(a,i0,a)') ' plane waves: ', ng, &
+         if (ionode .and. j == 1 .and. .not. (yambo .and. direct)) &
+            write(stdout,'(a,i0,a)') ' plane waves: ', ng, &
             ' (|q+G|^2 < g_cutoff)'
-         allocate(rc(ng, n_cond**2*nk), rv(ng, n_val**2*nk), v(ng), &
+         if (yambo) then
+            call yambo_w_matrix(g, q, own, milw, wm)
+         else
+            milw = mill
+         end if
+         nw = size(milw, 2)
+         allocate(rc(nw, n_cond**2*nk), rv(nw, n_val**2*nk), v(ng), &
                   rx(ng, merge(0, n_val*n_cond*nk, direct)))
          ! k-points without a pair of states in use are left out (kq = 0)
          do k = 1, nk
             kq(k) = merge(kpq(k,j), 0, any(ae(:,k) > 0) .and. any(ae(:,kpq(k,j)) > 0))
          end do
-         call pair_ft(g, w, q, kq, mill, n_val, n_cond, n_val, n_cond, own, rc)
+         call pair_ft(g, w, q, kq, milw, n_val, n_cond, n_val, n_cond, own, rc)
          do k = 1, nk
             kq(k) = merge(kpq(k,j), 0, any(ah(:,k) > 0) .and. any(ah(:,kpq(k,j)) > 0))
          end do
-         call pair_ft(g, w, q, kq, mill, 0, n_val, 0, n_val, own, rv)
+         call pair_ft(g, w, q, kq, milw, 0, n_val, 0, n_val, own, rv)
          if (.not. direct) call pair_ft(g, w, q, kpq(:,j), mill, 0, n_val, n_val, n_cond, own, rx)
          if (rank == own) then
-            do ig = 1, ng
-               v(ig) = screened(g, b, q, mill(:,ig), slab)/(nk*g%volume)
-            end do
             allocate(wq(j)%le(n_cond, n_cond, nk), wq(j)%lh(n_val, n_val, nk))
             call rows(ae, n_cond, wq(j)%le, pe)
             call rows(ah, n_val,  wq(j)%lh, ph)
             rc = rc(:, pe); rv = rv(:, ph)
-            wq(j)%ee = cmplx(gram(rc, v, rc), kind=sp)
-            wq(j)%hh = cmplx(gram(rv, v, rv), kind=sp)
-            if (direct) then
-               wq(j)%eh = cmplx(-gram(rc, v, rv), kind=sp)
+            if (yambo) then
+               wm = wm/(nk*g%volume)
+               wq(j)%ee = cmplx(gram_w(rc, wm, rc), kind=sp)
+               wq(j)%hh = cmplx(gram_w(rv, wm, rv), kind=sp)
+               if (direct) wq(j)%eh = cmplx(-gram_w(rc, wm, rv), kind=sp)
             else
+               do ig = 1, ng
+                  v(ig) = screened(g, b, q, mill(:,ig), slab)/(nk*g%volume)
+               end do
+               wq(j)%ee = cmplx(gram(rc, v, rc), kind=sp)
+               wq(j)%hh = cmplx(gram(rv, v, rv), kind=sp)
+               if (direct) wq(j)%eh = cmplx(-gram(rc, v, rv), kind=sp)
+            end if
+            if (.not. direct) then
                do ig = 1, ng          ! F = y^H y with the sign put back in exciton_matrices
                   v(ig) = coulomb_g(g, b, mill(:,ig), slab, q)*abs(alpha_lr)/(4.0_dp*pi) &
                           /epsilon*spin/(nk*g%volume)
