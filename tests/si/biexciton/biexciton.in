@@ -1,0 +1,25 @@
+! Regression test (make check with HDF5=yes): two electrons and two holes on the
+! 4x4x4 mesh of Si, states within 1.2 eV of the band edges, W = v/12, total
+! momentum (1/4,0,0), four spin states. Eq0.ref was calculated without BEE from
+! the orbitals of the 4x4x4 supercell (no crystal momentum in the integrals).
+&control
+  calculation = 'biexciton'
+/
+&system
+  nk = 64, ik_ref = 1, weight_file = '../weight.dat'
+/
+&kernel
+  psi_file = '../psi_grid.dat', kpoints_file = '../kpoints.dat'
+  n1 = 15, n2 = 15, n3 = 15
+  nbnd_file = 8, iv = 4, ic = 5
+  a1 = -5.1, 0.0, 5.1
+  a2 =  0.0, 5.1, 5.1
+  a3 = -5.1, 5.1, 0.0
+  g_cutoff = 6.0
+/
+&casida
+  band_energy_file = '../band_energies.dat'
+  eh_kernel = 'direct', epsilon_ee = 12.0, n_states = 4
+  q_biexciton = 0.25, 0.0, 0.0, e_window = 1.2
+  electron_spin = 'both', hole_spin = 'both'
+/

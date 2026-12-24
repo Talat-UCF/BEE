@@ -1,6 +1,7 @@
 ! BEE input: trion, original weighting (reproduces eigenvalues_trion.f).
 ! Kept as a regression test only: 'legacy' gives K(i,j)*w(j) to a
-! Hermitian solver, which is not the same eigenproblem (see the notes).
+! Hermitian solver, which is not the same eigenproblem
+! (see docs/bee_subroutines.tex).
 &control
   calculation = 'trion'
 /
@@ -10,6 +11,7 @@
   weight_file = 'weight.dat'
 /
 &casida
+  trion_model    = 'fixed_hole'   ! the original model
   kernel_file    = 'F_tr_kq_LR.dat'
   epsilon        = 0.449
   w_file         = 'W_kq.dat'

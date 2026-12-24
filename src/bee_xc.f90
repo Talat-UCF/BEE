@@ -19,8 +19,8 @@
 !>     PBE : F = 1 + kappa - kappa/(1 + mu s^2/kappa)
 !>   corr: PW92 correlation kernel f_c = d^2 (n eps_c) / d n^2.
 !> xc_form = 'legacy'
-!>   The formulas of the original F_tr_kq_local.f, kept only to
-!>   reproduce old results (see the LaTeX notes for what is wrong).
+!>   The formulas of the original F_tr_kq_local.f, kept to reproduce
+!>   results of the original codes (see docs/bee_subroutines.tex).
 module bee_xc
    use bee_kinds
    implicit none
@@ -166,9 +166,8 @@ contains
 
    ! ------------------------------------------------------------------
    !  Legacy formulas (xc_form = 'legacy'), transcribed from the
-   !  original F_tr_kq_local.f. Not recommended: the GGA assembly does
-   !  not reduce to the gradient expansion, PW91 is evaluated at s/2
-   !  and the PW92 kernel misses the 2 d eps/dn term.
+   !  original F_tr_kq_local.f to reproduce results of the original
+   !  codes; xc_form = 'standard' is the recommended choice.
    ! ------------------------------------------------------------------
    elemental function xc_legacy(name, n, np, npp) result(f)
       character(len=*), intent(in) :: name

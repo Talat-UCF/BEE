@@ -89,9 +89,34 @@ examples/*/tddft_*.dat
 examples/density/*.dat
 examples/kernel/*.dat
 examples/psi/*.dat
+examples/dipole/*.dat
+examples/qed_tddft/*.dat
+examples/import/*.dat
+examples/import/energy
+examples/import/kpoints_card.txt
+# ---- outputs written by make check in tests/ (keep inputs and si.save)
+tests/*/*.dat
+tests/*/energy
+tests/*/*/*.dat
+tests/*/*/energy
+tests/*/*/Eq0
+tests/*/*/vectors
+tests/*/*/epsilon_*
+tests/si/ibz/pairs/
+tests/si/poles/*.bin
+tests/si/poles/B/
+tests/si/poles/C/
+tests/si/poles/D/
+tests/poles/*.bin
+tests/poles/*.npz
+tests/poles/*.out
+tests/poles/wpart.bin
+tests/poles/import.out
+__pycache__/
 # ---- LaTeX
 docs/*.aux
 docs/*.log
 docs/*.out
 docs/*.toc
 docs/*.pdf
+tests/model/run/

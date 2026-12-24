@@ -1,0 +1,11 @@
+! Excitons of momentum q = (1/2,0,0), kernel of kernel_q.in.
+&control
+  calculation = 'exciton'
+/
+&system
+  nk = 64, ik_ref = 1, weight_file = '../weight.dat'
+/
+&casida
+  kernel_file = 'F_kq_LR.dat', pair_file = 'pairs.dat', solver = 'lapack'
+  band_energy_file = '../band_energies.dat', epsilon = 1.0
+/

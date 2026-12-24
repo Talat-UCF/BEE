@@ -2,7 +2,7 @@
 
 ## Group members (write access)
 
-    git clone https://github.com/<ORG>/BEE.git
+    git clone https://github.com/Talat-UCF/BEE.git
     cd BEE
     git switch -c feature/short-description      # never work on main
     # ... edit, build, test ...
@@ -17,7 +17,7 @@ Then open a pull request on GitHub from your branch into `main`.
 
 1. Fork the repository on GitHub (button "Fork").
 2. Clone your fork, create a branch, commit and push to your fork.
-3. Open a pull request from your fork into `<ORG>/BEE:main`.
+3. Open a pull request from your fork into `Talat-UCF/BEE:main`.
 
 ## Rules for main
 

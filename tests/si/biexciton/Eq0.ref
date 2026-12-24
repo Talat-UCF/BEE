@@ -1,0 +1,17 @@
+# state, energy (eV) from 2 (eps_c - eps_v) at ik_ref, spins of the electrons and holes (supercell calculation)
+     1       -3.513439  singlet  singlet
+     2       -3.513368  singlet  singlet
+     3       -3.505997  singlet  singlet
+     4       -3.463269  singlet  singlet
+     1       -3.515559  singlet  triplet
+     2       -3.515440  singlet  triplet
+     3       -3.508090  singlet  triplet
+     4       -3.066554  singlet  triplet
+     1       -3.484691  triplet  singlet
+     2       -3.484357  triplet  singlet
+     3       -3.483987  triplet  singlet
+     4       -3.055338  triplet  singlet
+     1       -3.084532  triplet  triplet
+     2       -3.083285  triplet  triplet
+     3       -3.081766  triplet  triplet
+     4       -2.622519  triplet  triplet
