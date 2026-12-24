@@ -39,7 +39,7 @@ module bee_trion
    use bee_casida,  only: read_band_energies
    implicit none
    private
-   public :: run_trion
+   public :: run_trion, pair_ft, gram, screened
 
    type :: block4                             !< single precision: half the memory,
       complex(sp), allocatable :: a(:,:)      !< errors of about 1e-7 eV
@@ -325,7 +325,7 @@ contains
 
    !> r(G, (n,m,k)) = dV sum_r conj(psi_nk) psi_m,k+q exp(-i(q+G).r), on rank own:
    !> n = bands o1+1..o1+m1, m = bands o2+1..o2+m2 of w. The sum over the grid is
-   !> done along a3 first, then in the plane of a1 and a2.
+   !> done along a3 first, then in the plane of a1 and a2. kq(k) = k+q, or 0: r = 0.
    subroutine pair_ft(g, w, q, kq, mill, o1, m1, o2, m2, own, r)
       type(qe_grid),  intent(in)  :: g
       type(psi_grid), intent(in)  :: w
@@ -365,6 +365,7 @@ contains
             end do
          end do
          do k = 1, nk
+            if (kq(k) == 0) cycle
             do m = 1, m2
                do n = 1, m1
                   p = n + m1*(m - 1 + m2*(k - 1))

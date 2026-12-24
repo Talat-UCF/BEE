@@ -1,6 +1,6 @@
 # BEE: Binding Energies and Excitations
 
-BEE computes **exciton and trion binding energies** (static properties) and
+BEE computes **exciton, trion and biexciton binding energies** (static properties) and
 **dynamical response** (DMFT self-energies, frequency-dependent
 exchange-correlation kernels and real-time TDDFT for high-harmonic
 generation) of solids. Its inputs come from a **Quantum ESPRESSO**
@@ -26,6 +26,7 @@ One executable, `bee.x`. The `calculation` keyword selects the task:
 | `kernel`      | static   | Electron-hole kernel matrices F(p,q) from the QE wavefunctions: `local`, `LDA`, `GEA`, `PW91`, `PBE` (exchange), `corr` (PW92 correlation), long-range `LR` (f = -alpha/q^2, summed over the crystal, over a layer or over one cell: `coulomb_sum`) and its G = 0 part `LRC`, `Slater` (PGG exchange), the trion electron-electron term `W`, the contact integrals `contact` (or `G` as text) for f_xc(t) in `tddft`, the overlaps between neighbouring k-points `overlap`, and for exciton pairs the plane-wave kernels `fxcG` (f_xc(G,G') of a Yambo run, converted with `tools/fxc_to_bee.py`), `vbar` (exchange 4 pi/\|q+G\|^2, G /= 0, with that run's Coulomb cutoff) and `poles` (the pole couplings of a frequency-dependent f_xc(omega) = f_bg + sum_n u_n u_n^H/(omega - wbar_n) from a Yambo BSE run, converted with `tools/poles_to_bee.py`). Pairs are fixed-hole (`trion`), vertical (`exciton`) or all pairs of a band window (`window`, for `tddft`), one band pair per k-point or several valence and conduction bands (`n_val`, `n_cond`). |
 | `exciton`     | static   | Two-particle (Casida, Tamm-Dancoff) eigenproblem on the k-mesh with exact treatment of the k-point weights. Exciton energies, eigenvectors, the dielectric function epsilon(omega) from the dipoles (with and without the kernel), model absorption and emission spectra. With `pole_file`, a frequency-dependent f_xc in pole form through an extended Casida matrix (one extra row per pole). |
 | `trion`       | static   | Trion binding energies: two electrons and one hole on the full k-mesh with the screened Coulomb interaction (or the kernel `LR`) between all three, for a chosen total momentum and spin state, and the exciton energies of every momentum q. `trion_model = 'fixed_hole'` is the original model: like `exciton`, plus the repulsion `W` with a second electron, hole and second electron fixed at `ik_ref`. |
+| `biexciton`   | static   | Biexciton binding energies: two electrons and two holes on the full k-mesh with the same interactions as `trion` between all four (two repulsions, four attractions), for a chosen total momentum and chosen spins of the electrons and holes, and the exciton energies of every momentum q. |
 | `dmft`        | dynamics | Single-site DMFT on the Matsubara axis with the IPT impurity solver, for one correlated site of a supercell (DOS from QE). |
 | `fxc`         | dynamics | Frequency-dependent xc kernel f_xc(omega) = 1/chi0 - 1/chi from a real-frequency self-energy, in the up-up, down-down, spin-flip and charge channels, for any number of orbitals. |
 | `tddft`       | dynamics | Real-time propagation of the band density matrix in a laser pulse (length or velocity gauge) with the interaction of the static runs (LR, Slater, local, fxcG, vbar, f_xc poles) or an f_xc(t) from DMFT, motion of the electrons within the bands, separate dephasing times and decay of the occupations; currents, high-harmonic spectra versus polarisation angle, and epsilon(omega) after a weak pulse. |
@@ -39,7 +40,7 @@ files written by the steps before it.
     QE: pw.x scf -> pw.x nscf (uniform k-mesh, with or without symmetry) [+ projwfc.x]
       -> import
       -> kernel -> exciton
-      -> trion
+      -> trion | biexciton
       -> dmft -> (analytic continuation) -> fxc
       -> tddft | qed_tddft
 
@@ -107,6 +108,12 @@ Static properties:
    W = v/[`epsilon_ee` (1 + `screening_length` q)], the total momentum
    `ik_trion` and `trion_spin` (`examples/trion_mesh/bee.in`). Memory grows
    as nk^3 (3 GB for 576 k-points and one band pair, all ranks together).
+   **`biexciton`** reads the same files and the same keywords; the total
+   momentum is `q_biexciton` (crystal coordinates, default 0), the spins are
+   `electron_spin` and `hole_spin` (`examples/biexciton/bee.in`). For dense
+   meshes keep only the k-points within `k_radius` of the valleys `k_center`,
+   and set `n_states = 1`. The binding energy needs a dense mesh: compare two
+   meshes and two radii.
 
 Dynamics:
 
@@ -199,9 +206,9 @@ comments. Example (`examples/trion/bee.in`):
 | Group      | Used by                    | Main keywords |
 |------------|----------------------------|---------------|
 | `&control` | all                        | `calculation`, `verbosity` |
-| `&system`  | density, kernel, exciton, trion, tddft, qed_tddft | `nk`, `ik_ref`, `energy_file`, `energy_v_file`, `energy_unit`, `weight_file` |
-| `&kernel`  | import, kmesh, psi, dipole, density, kernel, trion | `qe_save_dir`, `k_mesh`, `k_shift`, `write_psi`, `write_dipole`, `write_velocity`, `velocity_output_file`, `dipole_nonlocal`, `write_density`, `psi_format`, `psi_file`, `kernels`, `pair_type`, `xc_form`, `n1 n2 n3`, `nbnd_file`, `iv`, `ic`, `n_val`, `n_cond`, `pair_file`, `a1 a2 a3` (bohr), `alpha_lr`, `coulomb_sum`, `lr_direction`, `g_cutoff`, `q_pair`, `overlap_output_file`, `minimum_image`, `image_shells`, `density_source`, `n_occ`, `write_nonloc`, `g_bands`, `pwfn_file`, `psi_phase`, `n_g_max`, `psi_spin`, `psi_normalize`, `dipole_file`, `dipole_kind`, `dipole_tol`, `fxcg_file`, `kernel_format` |
-| `&casida`  | exciton, trion (with `&kernel`) | `kernel_file`, `kernel_scale`, `epsilon`, `corr_file`, `x_corr`, `w_file`, `epsilon_ee`, `ee_spin_factor`, `exciton_energy`, `weighting`, `pair_file`, `band_energy_file`, `pole_file`, `scissor`, `write_epsilon`, `dipole_file`, `write_vectors`, `spectra`, `oscillator`, `lineshape`, `broadening`, `omega_*`, `solver`, `n_states`, `solver_tol`, `max_iter_eig`, `epsilon_tol`, `max_lanczos`, `tamm_dancoff`, `trion_model`, `eh_kernel`, `trion_spin`, `ik_trion`, `screening_length` |
+| `&system`  | density, kernel, exciton, trion, biexciton, tddft, qed_tddft | `nk`, `ik_ref`, `energy_file`, `energy_v_file`, `energy_unit`, `weight_file` |
+| `&kernel`  | import, kmesh, psi, dipole, density, kernel, trion, biexciton | `qe_save_dir`, `k_mesh`, `k_shift`, `write_psi`, `write_dipole`, `write_velocity`, `velocity_output_file`, `dipole_nonlocal`, `write_density`, `psi_format`, `psi_file`, `kernels`, `pair_type`, `xc_form`, `n1 n2 n3`, `nbnd_file`, `iv`, `ic`, `n_val`, `n_cond`, `pair_file`, `a1 a2 a3` (bohr), `alpha_lr`, `coulomb_sum`, `lr_direction`, `g_cutoff`, `q_pair`, `overlap_output_file`, `minimum_image`, `image_shells`, `density_source`, `n_occ`, `write_nonloc`, `g_bands`, `pwfn_file`, `psi_phase`, `n_g_max`, `psi_spin`, `psi_normalize`, `dipole_file`, `dipole_kind`, `dipole_tol`, `fxcg_file`, `kernel_format` |
+| `&casida`  | exciton, trion and biexciton (with `&kernel`) | `kernel_file`, `kernel_scale`, `epsilon`, `corr_file`, `x_corr`, `w_file`, `epsilon_ee`, `ee_spin_factor`, `exciton_energy`, `weighting`, `pair_file`, `band_energy_file`, `pole_file`, `scissor`, `write_epsilon`, `dipole_file`, `write_vectors`, `spectra`, `oscillator`, `lineshape`, `broadening`, `omega_*`, `solver`, `n_states`, `solver_tol`, `max_iter_eig`, `epsilon_tol`, `max_lanczos`, `tamm_dancoff`, `trion_model`, `eh_kernel`, `trion_spin`, `ik_trion`, `screening_length`, `electron_spin`, `hole_spin`, `q_biexciton`, `k_radius`, `n_center`, `k_center`, `e_window` |
 | `&dmft`    | dmft                       | `dos_file`, `n_site`, `n_orb`, `n_eps`, `d_eps`, `dos_column_map`, `imp_site`, `n_corr`, `temperature`, `n_matsubara`, `u_start`, `u_step`, `n_u`, `j_over_u`, `mix`, `tol_sigma`, `update_mu`, `n_electrons` |
 | `&fxc`     | fxc                        | `dos_file`, `n_orb`, `n_eps`, `skip_cols`, `sigma_file`, `n_w`, `mu`, `mu0`, `delta`, `a_sr`, `a_si`, `bubble_range`, `write_orbital` |
 | `&tddft`   | tddft, qed_tddft           | `band_energy_file`, `energy_format`, `nbnd_total`, `band_min`, `band_max`, `n_occ`, `dipole_file`, `dipole_unit`, `gauge`, `dipole_kind`, `velocity_file`, `overlap_file`, `group_tol`, `scissor`, `t2`, `t2_intra`, `t2_file`, `t1`, `cell_volume`, `t_max`, `n_time`, `e_max`, `omega0`, `envelope`, `tau`, `t_center`, `pol_e1`, `pol_e2`, `n_phi`, `fxc_mode`, `kernel_coupling`, `g_file`, `fxc_file`, `current`; with `fxc_mode = 'kernel'` also `&casida` |
@@ -242,6 +249,7 @@ equations behind every option are in `docs/bee_subroutines.tex`.
 | kernel  | `F_tr_kq_<name>.dat` or `F_kq_<name>.dat`, `W_kq.dat`: lines `i j (re,im)` (i, j: pairs) or, above 3000 pairs, binary (layout in `src/bee_matrix.f90`); `F_kq_poles.dat` (`npole np`, the pole energies `n wbar` in Hartree, then `p n (re,im)`); `pairs.dat` (the pairs k, v, c and the cell volume); `G_kp.dat`: `k p l m a b (re,im)`; `F_win_<name>.dat`, `pairs_window.dat`: pairs of `pair_type = 'window'`; `overlaps.dat` |
 | exciton | `Eq0` (state, energy in eV relative to E(k_ref); negative = bound; the `n_states` lowest with `solver = 'iterative'`), `vectors`, `absorption_0`, `emission_0`; with `write_epsilon`: `epsilon_0` and `epsilon_ip_0` (omega in eV, Im eps xx yy zz, Re eps xx yy zz) |
 | trion   | `Eq0` (state, energy in eV from 2 eps_c - eps_v at `ik_ref`, binding energy, spins, largest component), `exciton_dispersion.dat` (lowest exciton of every q). `trion_model = 'fixed_hole'`: the files of `exciton` |
+| biexciton | `Eq0` (state, energy in eV from 2 (eps_c - eps_v) at `ik_ref`, binding energy, spins of the electrons and of the holes, largest component), `exciton_dispersion.dat` (lowest exciton of every q) |
 | dmft    | `Sigma_U<U>.dat`, `Sigma_MF_U<U>.dat`, `Gw_imp_U<U>.dat`, `dos_imp_up.dat`, `dos_imp_down.dat`, `norm` |
 | fxc     | `fxc_11`, `fxc_44`, `fxc_23`, `fxc_32`, `fxc_tot` (and `fxc_*_orbN`): omega, Re, Im |
 | tddft   | `tddft_field.dat`, `tddft_time.dat` (occupations and currents), `tddft_spectrum.dat`, `tddft_harmonics.dat`, `tddft_epsilon.dat` (omega in eV, Im and Re epsilon along the polarisation, weight of the pulse) |

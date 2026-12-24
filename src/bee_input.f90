@@ -36,7 +36,8 @@ module bee_input
                       pole_file, solver, n_states, solver_tol,             &
                       max_iter_eig, epsilon_tol, max_lanczos, tamm_dancoff, &
                       trion_model, eh_kernel, trion_spin, ik_trion,        &
-                      screening_length
+                      screening_length, electron_spin, hole_spin,          &
+                      q_biexciton, e_window, k_radius, n_center, k_center
    namelist /dmft/    dos_file, n_orb, n_eps, mu, n_site, imp_site,       &
                       n_corr, dos_column_map, d_eps, i_fermi, temperature, &
                       n_matsubara, u_start, u_step, n_u, j_over_u,         &
@@ -159,7 +160,7 @@ contains
    subroutine set_defaults_and_check()
       integer :: i
       select case (calculation)
-      case ('kernel', 'exciton', 'trion', 'density')
+      case ('kernel', 'exciton', 'trion', 'biexciton', 'density')
          call require(nk > 0, '&system nk must be > 0')
          if (ik_ref == 0) ik_ref = nk
          call require(ik_ref >= 1 .and. ik_ref <= nk, 'ik_ref out of range')
@@ -249,7 +250,7 @@ contains
                       'n_g_max and nbnd_file must be >= 0')
          call require(psi_spin == 1 .or. psi_spin == 2, 'psi_spin must be 1 or 2')
          call require(dipole_tol >= 0.0_dp, 'dipole_tol must be >= 0')
-      case ('exciton', 'trion')
+      case ('exciton', 'trion', 'biexciton')
          if (to_lower(adjustl(weighting)) == 'column') weighting = 'legacy'
          call keyword(weighting, 'weighting', &
               [character(10) :: 'auto', 'symmetric', 'general', 'legacy'])
@@ -270,26 +271,34 @@ contains
          if (calculation == 'trion') then
             call keyword(trion_model, 'trion_model', &
                  [character(16) :: 'three_particle', 'fixed_hole'])
-            if (trion_model == 'three_particle') then
-               eh_kernel = adjustl(eh_kernel)
-               if (to_lower(eh_kernel) == 'lr') eh_kernel = 'LR'
-               if (eh_kernel /= 'LR') call keyword(eh_kernel, 'eh_kernel', &
-                    [character(8) :: 'direct', 'LR'])
-               call keyword(trion_spin, 'trion_spin', &
-                    [character(8) :: 'both', 'singlet', 'triplet'])
-               call keyword(coulomb_sum, 'coulomb_sum', [character(8) :: 'periodic', 'slab'])
-               call require(n1 > 0 .and. n2 > 0 .and. n3 > 0 .and. iv > 0 .and. ic > 0, &
-                    'trion_model = ''three_particle'' needs n1, n2, n3, a1, a2, a3, iv, ic'// &
-                    ' and psi_file in &kernel (set trion_model = ''fixed_hole'' for the'// &
-                    ' original model with kernel_file and w_file)')
-               call require(psi_phase == 'bloch', 'trion_model = ''three_particle'' needs'// &
-                    ' wavefunctions with psi_phase = ''bloch''')
-               call require(epsilon_ee > 0.0_dp .and. screening_length >= 0.0_dp, &
-                    'epsilon_ee must be > 0 and screening_length >= 0')
-               call require(screening_length == 0.0_dp .or. coulomb_sum == 'slab', &
-                    'screening_length belongs to coulomb_sum = ''slab''')
-               call require(ik_trion >= 0 .and. ik_trion <= nk, 'ik_trion out of range')
-            end if
+         end if
+         if (calculation == 'biexciton' .or. &
+             (calculation == 'trion' .and. trion_model == 'three_particle')) then
+            eh_kernel = adjustl(eh_kernel)
+            if (to_lower(eh_kernel) == 'lr') eh_kernel = 'LR'
+            if (eh_kernel /= 'LR') call keyword(eh_kernel, 'eh_kernel', &
+                 [character(8) :: 'direct', 'LR'])
+            call keyword(trion_spin, 'trion_spin', &
+                 [character(8) :: 'both', 'singlet', 'triplet'])
+            call keyword(coulomb_sum, 'coulomb_sum', [character(8) :: 'periodic', 'slab'])
+            call require(n1 > 0 .and. n2 > 0 .and. n3 > 0 .and. iv > 0 .and. ic > 0, &
+                 'this calculation needs n1, n2, n3, a1, a2, a3, iv, ic and psi_file in'// &
+                 ' &kernel (trions: set trion_model = ''fixed_hole'' for the original'// &
+                 ' model with kernel_file and w_file)')
+            call require(psi_phase == 'bloch', 'trions and biexcitons need'// &
+                 ' wavefunctions with psi_phase = ''bloch''')
+            call require(epsilon_ee > 0.0_dp .and. screening_length >= 0.0_dp, &
+                 'epsilon_ee must be > 0 and screening_length >= 0')
+            call require(screening_length == 0.0_dp .or. coulomb_sum == 'slab', &
+                 'screening_length belongs to coulomb_sum = ''slab''')
+            call require(ik_trion >= 0 .and. ik_trion <= nk, 'ik_trion out of range')
+            call keyword(electron_spin, 'electron_spin', &
+                 [character(8) :: 'both', 'singlet', 'triplet'])
+            call keyword(hole_spin, 'hole_spin', &
+                 [character(8) :: 'both', 'singlet', 'triplet'])
+            call require(e_window >= 0.0_dp, 'e_window must be >= 0')
+            call require(k_radius >= 0.0_dp .and. n_center >= 1 .and. n_center <= 12, &
+                 'k_radius must be >= 0 and n_center 1 to 12')
          end if
          if (len_trim(pole_file) > 0) then
             call require(calculation == 'exciton', &
@@ -408,9 +417,10 @@ contains
          write(stdout, nml=system); write(stdout, nml=kernel)
       case ('psi', 'dipole', 'import', 'kmesh')
          write(stdout, nml=kernel)
-      case ('exciton', 'trion')
+      case ('exciton', 'trion', 'biexciton')
          write(stdout, nml=system); write(stdout, nml=casida)
-         if (calculation == 'trion' .and. trion_model == 'three_particle') &
+         if (calculation == 'biexciton' .or. &
+             (calculation == 'trion' .and. trion_model == 'three_particle')) &
             write(stdout, nml=kernel)
       case ('dmft')
          write(stdout, nml=dmft)

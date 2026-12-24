@@ -74,7 +74,8 @@ found: add its directory to `LD_LIBRARY_PATH` if `bee.x` reports a missing
 k-points, unfolded by symmetry and compared with the full mesh), and a
 4 valence x 4 conduction band exciton with epsilon(omega) on both. The other
 tests on this data cover the iterative solver, the poles, the dynamics, and
-the trion and exciton runs with momentum q (`tests/si/trion`).
+the trion and exciton runs with momentum q (`tests/si/trion`), and the
+biexcitons (`tests/si/biexciton`).
 
 ## 4. Running
 
@@ -86,7 +87,7 @@ are looked up relative to the directory where `bee.x` runs.
 
 What is parallel (MPI): `kernel` (wavefunctions, pairs and kernel matrices
 are distributed over the ranks), `exciton` and `trion` (except `solver =
-'lapack'`, see below), the grid sums of `density`, the Matsubara and real
+'lapack'`, see below), `biexciton`, the grid sums of `density`, the Matsubara and real
 frequency loops of `dmft` and `fxc`, and the k-points of `tddft` and
 `qed_tddft`. `import`, `psi` and `dipole` read the QE files in serial (even
 under `mpirun`, only rank 0 works and writes; the density part of `import`
@@ -109,6 +110,13 @@ that. With `kernel_format = 'factored'` in the kernel run, `fxcG`, `vbar`, `LR`
 and `LRC` are stored as 16 n_G n_pairs bytes (1.1 GB for 1211 G vectors and 57,600
 pairs) and the iterative solver never builds the matrix.
 
+* `biexciton`: about (nk n_cond nk n_val)^2/(4 nk) amplitudes, 4.8e7 for 576
+  k-points and one band pair, and about 100 vectors of this size for one state
+  (`n_states = 1`): the output prints the memory before it starts. `k_radius`
+  and `e_window` keep only the k-points and states that matter: with k-points
+  within 0.2 bohr^-1 of K and K', a 36x36 mesh of WS2 needs 2 GB. At most nk
+  ranks have work. Build with an optimised BLAS (MKL, OpenBLAS): nearly all the
+  time is spent in matrix products.
 * epsilon(omega) needs more Lanczos steps for a smaller `broadening`; the
   output says when it is converged (`epsilon_tol`, `max_lanczos`).
 * `vectors` holds only the `n_states` lowest states with `'iterative'` and

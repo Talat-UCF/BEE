@@ -104,16 +104,16 @@ SRCS := bee_kinds.f90 bee_parallel.F90 bee_variables.f90 bee_io.f90  \
         bee_fft.f90 bee_pairs.f90 bee_matrix.f90 bee_solver.F90       \
         bee_intraband.f90 bee_kernels.f90 bee_casida.f90 bee_dmft.f90 \
         bee_fxc.f90 bee_interaction.f90 bee_tddft.f90 bee_trion.f90   \
-        bee.f90
+        bee_biexciton.f90 bee.f90
 OBJS := $(addprefix $(OBJDIR)/,$(addsuffix .o,$(basename $(SRCS))))
 
 CHECKS := check-trion
 ifeq ($(HDF5),yes)
-  CHECKS += check-import check-unfold check-pairs check-solvers check-poles check-dynamics check-trions-q
+  CHECKS += check-import check-unfold check-pairs check-solvers check-poles check-dynamics check-trions-q check-biexciton
 endif
 
 .PHONY: all clean check check-trion check-import check-unfold check-pairs \
-        check-solvers check-poles check-dynamics check-trions-q
+        check-solvers check-poles check-dynamics check-trions-q check-biexciton
 
 all: $(TARGET)
 
@@ -163,7 +163,8 @@ $(OBJDIR)/bee_tddft.o:     $(OBJDIR)/bee_variables.o $(OBJDIR)/bee_io.o $(OBJDIR
                            $(OBJDIR)/bee_intraband.o
 $(OBJDIR)/bee_trion.o:     $(OBJDIR)/bee_casida.o $(OBJDIR)/bee_kernels.o $(OBJDIR)/bee_solver.o \
                            $(OBJDIR)/bee_pairs.o
-$(OBJDIR)/bee.o:           $(OBJDIR)/bee_trion.o $(OBJDIR)/bee_input.o $(OBJDIR)/bee_kernels.o $(OBJDIR)/bee_import.o \
+$(OBJDIR)/bee_biexciton.o: $(OBJDIR)/bee_trion.o
+$(OBJDIR)/bee.o:           $(OBJDIR)/bee_trion.o $(OBJDIR)/bee_biexciton.o $(OBJDIR)/bee_input.o $(OBJDIR)/bee_kernels.o $(OBJDIR)/bee_import.o \
                            $(OBJDIR)/bee_casida.o $(OBJDIR)/bee_dmft.o $(OBJDIR)/bee_fxc.o \
                            $(OBJDIR)/bee_density.o $(OBJDIR)/bee_tddft.o
 
@@ -291,6 +292,16 @@ check-trions-q: check-import
           END {printf "   lowest exciton at q = (1/2,0,0): %.6f eV, |dE| = %.3e eV\n",e,d; \
           if(n!=1 || d>1e-6){print "   TEST FAILED"; exit 1} else print "   TEST PASSED"}' \
           tests/si/trion/Eq0_q.out tests/si/trion/exciton_dispersion.dat
+
+# Two electrons and two holes against a supercell calculation made without BEE
+check-biexciton: check-import
+> @echo " biexcitons, two electrons and two holes, against a supercell (Si):"
+> @cd tests/si/biexciton && $(RUN) $(CURDIR)/$(TARGET) biexciton.in > biexciton.out
+> @awk '/^\#/ {next} FNR==NR {a[$$3 $$4 $$1]=$$2; next} \
+          {k=$$4 $$5 $$1; if(k in a){d=a[k]-$$2; if(d<0)d=-d; if(d>m)m=d; n++}} \
+          END {printf "   %d states, max |dE| = %.3e eV\n",n,m; \
+          if(n<16 || m>1e-5){print "   TEST FAILED"; exit 1} else print "   TEST PASSED"}' \
+          tests/si/biexciton/Eq0.ref tests/si/biexciton/Eq0
 
 clean:
 > rm -rf $(OBJDIR) $(BINDIR)

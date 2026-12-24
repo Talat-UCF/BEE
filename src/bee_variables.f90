@@ -14,7 +14,8 @@ module bee_variables
    ! =========================================================== &control
    !> 'kernel'  : build the k-space kernel matrices from wavefunctions
    !> 'exciton' : static exciton spectrum (Casida/TDA-like eigenproblem)
-   !> 'trion'   : as 'exciton' plus the electron-electron term W
+   !> 'trion'   : two electrons and a hole (or as 'exciton' plus the term W)
+   !> 'biexciton': two electrons and two holes
    !> 'dmft'    : Matsubara DMFT with the IPT impurity solver
    !> 'fxc'     : dynamical xc kernel f_xc(omega) from a DMFT self-energy
    !> 'density' : n, |grad n|, lap n (and n(r,r')) from the wavefunctions
@@ -179,6 +180,19 @@ module bee_variables
    !> bohr, layers: W = v/[epsilon_ee (1 + r0 q)]; r0 = 2 pi x the 2D
    !> polarisability = (eps_xx(0) - 1) |a3|/2 of the supercell
    real(dp) :: screening_length = 0.0_dp
+   !> biexciton (two electrons and two holes on the k mesh, see bee_biexciton;
+   !> files, grid, bands, eh_kernel and screening as for three_particle trions):
+   !> spins of the two electrons and of the two holes
+   character(len=8) :: electron_spin = 'singlet'   !< 'singlet','triplet','both'
+   character(len=8) :: hole_spin     = 'singlet'
+   real(dp) :: q_biexciton(3) = 0.0_dp !< total momentum (crystal coordinates)
+   !> fewer states: only k-points within k_radius (bohr^-1) of one of the
+   !> n_center points k_center (crystal coordinates; e.g. the valleys K and K'),
+   !> and only energies within e_window (eV) of the band edges; 0 = all
+   real(dp) :: k_radius = 0.0_dp
+   integer  :: n_center = 1
+   real(dp) :: k_center(3,12) = 0.0_dp
+   real(dp) :: e_window = 0.0_dp
    real(dp) :: ee_spin_factor = 0.5_dp   !< fixed_hole: only opposite-spin electron
    real(dp) :: exciton_energy = 0.0_dp   !< eV, trions: E(k) = eps_c + E_exc
    !> 'auto'     : 'symmetric' if the kernel is Hermitian, else 'general'

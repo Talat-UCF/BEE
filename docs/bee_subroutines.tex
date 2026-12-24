@@ -21,7 +21,7 @@
 
 %======================================================================
 \section{Overview}
-BEE is one program, \code{bee.x}, made of fifteen Fortran modules.
+BEE is one program, \code{bee.x}, made of Fortran modules.
 The keyword \code{calculation} chooses the task:
 \begin{center}
 \begin{tabular}{lll}
@@ -34,6 +34,7 @@ The keyword \code{calculation} chooses the task:
 \code{kernel}  & static   & \code{bee\_kernels} (+ \code{bee\_xc}, \code{bee\_density}) \\
 \code{exciton} & static   & \code{bee\_casida} \\
 \code{trion}   & static   & \code{bee\_trion} (\code{fixed\_hole}: \code{bee\_casida}) \\
+\code{biexciton} & static & \code{bee\_biexciton} \\
 \code{dmft}    & dynamics & \code{bee\_dmft} \\
 \code{fxc}     & dynamics & \code{bee\_fxc} \\
 \code{tddft}   & dynamics & \code{bee\_tddft} (+ \code{bee\_fft}) \\
@@ -42,7 +43,7 @@ The keyword \code{calculation} chooses the task:
 \end{tabular}
 \end{center}
 Hartree atomic units are used in \code{density}, \code{kernel},
-\code{exciton} and \code{trion}; energies are printed in eV with
+\code{exciton}, \code{trion} and \code{biexciton}; energies are printed in eV with
 $1\,\mathrm{Ha}=2\times13.605698$\,eV, the value of the original codes.
 \code{dmft}, \code{fxc}, \code{tddft} and \code{qed\_tddft} work in eV
 (times in $\hbar/\mathrm{eV}=0.6582$\,fs inside \code{tddft}).
@@ -68,6 +69,8 @@ the fixed-hole \code{trion}), $W$ (fixed-hole \code{trion}), and for \code{tddft
 overlaps between neighbouring k-points.
 \item \code{exciton}: Casida equation. \code{trion}: two electrons and a hole
 (section~\ref{sec:trion}; uses the files of step 2 only).
+\code{biexciton}: two electrons and two holes (section~\ref{sec:biexciton};
+the same files).
 \item \code{dmft}: self-energy on the Matsubara axis. Its analytic
 continuation to real frequencies is done outside BEE.
 \item \code{fxc}: $f_{xc}(\omega)$ from the real-frequency self-energy, so
@@ -837,6 +840,73 @@ precision, less for \code{LR}); the lowest states come
 from \code{lowest\_states} of \code{bee\_solver}, with $W+U$ added to $Hx$ by
 \code{interaction}. Routines: \code{pair\_ft} ($\rho$, the sum over $r_3$
 first), \code{interactions}, \code{exciton\_dispersion}, \code{solve}.
+
+\subsection{Two electrons and two holes: module \code{bee\_biexciton}}\label{sec:biexciton}
+\code{calculation='biexciton'}. The states
+$|c_1\bk_1,c_2\bk_2,v_3\bk_3,v_4\bk_4\rangle$ of total momentum $\mathbf P$
+(\code{q\_biexciton}) have
+\begin{equation}
+\bk_1+\bk_2-\bk_3-\bk_4=\mathbf P .
+\end{equation}
+For the amplitudes $B(c_1\bk_1,c_2\bk_2;v_3\bk_3,v_4\bk_4)$,
+\begin{equation}
+H=\epsilon_{c_1\bk_1}+\epsilon_{c_2\bk_2}-\epsilon_{v_3\bk_3}-\epsilon_{v_4\bk_4}
++W_{12}+W_{34}+U_{13}+U_{14}+U_{23}+U_{24}.
+\end{equation}
+$W_{12}$ and $U$ are the interactions of section~\ref{sec:trion}, with the
+same $w$, \code{eh\_kernel}, \code{epsilon\_ee} and \code{screening\_length}.
+The repulsion of the holes is
+\begin{equation}
+W_{34}\,B=\frac1{N_kV}\sum_{\bq\mathbf G}w(\bq+\mathbf G)\,
+\rho_{v_3'\bk_3-\bq,v_3}(\mathbf G)\,\rho^*_{v_4\bk_4,v_4'}(\mathbf G)\;
+B(\ldots;v_3'\,\bk_3-\bq,v_4'\,\bk_4+\bq).
+\end{equation}
+All four momenta are free (three of them independent) and all six interactions
+are kept. Not included, as for trions: the electron--hole exchange and the
+frequency dependence of the screening.
+
+\paragraph{Products of small matrices.} $W_{12}$ conserves
+$\mathbf S=\bk_1+\bk_2$, and $W_{34}$ conserves $\bk_3+\bk_4=\mathbf S-\mathbf P$.
+With $B$ written as one matrix for each $\mathbf S$, rows the electron pairs and
+columns the hole pairs,
+\begin{equation}
+(W_{12}+W_{34})B=W^{ee}_{\mathbf S}\,B_{\mathbf S}
++B_{\mathbf S}\,(W^{hh}_{\mathbf S-\mathbf P})^T .
+\end{equation}
+$U_{13}$ conserves $\bq=\bk_1-\bk_3$. With $B$ written as one matrix for each
+$\bq$, rows the pairs $(c_1\bk_1,v_3\bk_3)$ and columns the pairs
+$(c_2\bk_2,v_4\bk_4)$ of momentum $\mathbf P-\bq$, $U_{13}B=U_\bq B_\bq$, where
+$U_\bq$ is the interaction matrix of the excitons of momentum $\bq$. The
+amplitudes go from one order to the other and back in every product $Hx$
+(\code{routes}, \code{add\_interaction}). The cost is of order
+$N_k^4$ for one band pair.
+
+\paragraph{Spin.} Without spin-orbit coupling $B$ is symmetric (\code{singlet})
+or antisymmetric (\code{triplet}) in the electrons (\code{electron\_spin}) and in
+the holes (\code{hole\_spin}); one quarter of the amplitudes is stored. By this
+symmetry the four attractions are equal in the expectation value and only
+$U_{13}$ is calculated. With spinors only states antisymmetric in both exist.
+
+\paragraph{Binding energy.} The biexciton of momentum $\mathbf P$ can decay into
+two excitons,
+\begin{equation}
+E_b=\min_\bq\big[E_X(\bq)+E_X(\mathbf P-\bq)\big]-E_{XX},
+\end{equation}
+$E_X$ from the same $U_\bq$ and the same states. \code{Eq0} holds $E_{XX}$ from
+$2(\epsilon_c-\epsilon_v)$ at \code{ik\_ref} and $E_b$ (positive: bound).
+
+\paragraph{Fewer states.} \code{k\_radius} $>0$ keeps the k-points within this
+distance of the \code{n\_center} points \code{k\_center}, \code{e\_window} $>0$ the
+states within this energy of the band edges. Excitons and biexcitons use the
+same states, so both energies are upper bounds that go down to the full result.
+The choice also selects the valleys: with \code{k\_center} at $K$ and $K'$,
+pairs with a hole at $\Gamma$ are excluded.
+
+\paragraph{Parallel run.} The blocks $\mathbf S$ and $\bq$ are shared among the
+ranks by their cost. The lowest states come from \code{lowest\_states} of
+\code{bee\_solver}. Routines: \code{pairs\_eh}, \code{pairs\_ee\_hh} (pair
+numbers), \code{interactions} ($\rho$, $w$), \code{exciton\_matrices} ($U_\bq$,
+$E_X$), \code{repulsion} ($W^{ee}$, $W^{hh}$), \code{solve}.
 
 \section{Dynamics}
 \subsection{DMFT with IPT: module \code{bee\_dmft}}

@@ -187,7 +187,7 @@ contains
       complex(dp), allocatable, intent(out) :: x(:,:)
       logical,                  intent(in)  :: verbose
       complex(dp), allocatable :: v(:,:), hv(:,:), hs(:,:), s(:,:), r(:,:), hx(:,:), new(:,:)
-      real(dp),    allocatable :: th(:), rn(:), dall(:)
+      real(dp),    allocatable :: th(:), rn(:), dall(:,:), c(:)
       integer,     allocatable :: low(:)
       real(dp) :: den, dmin
       integer  :: nb, mmax, m, ld, it, i, j, na, nk, p
@@ -202,14 +202,22 @@ contains
                x(ld, nb), hx(ld, nb), r(ld, nb), new(ld, nb))
       ! start: the pairs of lowest energy, with small components on all others
       ! (so that no symmetry is missing)
-      allocate(dall(h%nt), low(nb))
-      dall = 0.0_dp
-      dall(h%c0:h%c1) = h%d
+      allocate(dall(nb*nproc, 2), low(nb), c(h%nloc))
+      dall = 0.0_dp                       ! energies and places of nb per rank
+      dall(nb*rank+1:nb*(rank+1), 1) = huge(1.0_dp)
+      c = h%d
+      do i = 1, min(nb, h%nloc)
+         p = minloc(c, dim=1)
+         dall(nb*rank+i, :) = [c(p), real(h%c0 + p - 1, dp)]
+         c(p) = huge(1.0_dp)
+      end do
       call para_sum(dall)
       do i = 1, nb
-         low(i) = minloc(dall, dim=1)
-         dall(low(i)) = huge(1.0_dp)
+         p = minloc(dall(:,1), dim=1)
+         low(i) = nint(dall(p,2))
+         dall(p,1) = huge(1.0_dp)
       end do
+      deallocate(c)
       do j = 1, nb
          do i = 1, h%nloc
             p = h%c0 + i - 1

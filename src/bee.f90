@@ -18,6 +18,7 @@ program bee
    use bee_kernels,   only: run_kernels
    use bee_casida,    only: run_casida
    use bee_trion,     only: run_trion
+   use bee_biexciton, only: run_biexciton
    use bee_dmft,      only: run_dmft
    use bee_fxc,       only: run_fxc
    use bee_density,   only: run_density
@@ -53,6 +54,7 @@ program bee
       else
          call run_casida(.true.)
       end if
+   case ('biexciton'); call run_biexciton()
    case ('dmft');    call run_dmft()
    case ('fxc');     call run_fxc()
    case ('density'); call run_density()
